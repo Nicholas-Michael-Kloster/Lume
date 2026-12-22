@@ -1,0 +1,84 @@
+#lume-ext-bar {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 2147483647 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 6px 14px !important;
+  background: #0d0f1d !important;
+  border-bottom: 2px solid #f35670 !important;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.6) !important;
+  font-family: system-ui, -apple-system, sans-serif !important;
+  font-size: 13px !important;
+  color: #e6e8f5 !important;
+  box-sizing: border-box !important;
+  height: 44px !important;
+}
+
+.lume-label {
+  color: #f35670 !important;
+  font-weight: 800 !important;
+  font-size: 11px !important;
+  letter-spacing: 1.8px !important;
+  margin-right: 4px !important;
+  flex-shrink: 0 !important;
+}
+
+.lume-btn {
+  background: #1a1d35 !important;
+  color: #e6e8f5 !important;
+  border: 1px solid #2f355c !important;
+  border-radius: 6px !important;
+  padding: 3px 10px !important;
+  font-size: 13px !important;
+  cursor: pointer !important;
+  line-height: 1.4 !important;
+  transition: background 0.12s !important;
+  font-family: inherit !important;
+}
+
+.lume-btn:hover {
+  background: #282d52 !important;
+}
+
+.lume-select {
+  background: #1a1d35 !important;
+  color: #e6e8f5 !important;
+  border: 1px solid #2f355c !important;
+  border-radius: 6px !important;
+  padding: 3px 6px !important;
+  font-size: 12px !important;
+  cursor: pointer !important;
+  font-family: inherit !important;
+}
+
+.lume-voice-sel {
+  max-width: 200px !important;
+}
+
+.lume-prog {
+  font-size: 11px !important;
+  color: #9299bd !important;
+  min-width: 55px !important;
+  flex-shrink: 0 !important;
+}
+
+.lume-close {
+  margin-left: auto !important;
+  color: #ff7a90 !important;
+  border-color: #4a2335 !important;
+  background: #211220 !important;
+}
+
+.lume-close:hover {
+  background: #33182e !important;
+}
+
+.lume-hl {
+  background: rgba(243, 86, 112, 0.24) !important;
+  border-radius: 3px !important;
+  padding: 0 2px !important;
+}

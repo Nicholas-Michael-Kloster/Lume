@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+apple/LumeCore/.build/
+android/build/
+*.deb
+*.apk
+*.keystore

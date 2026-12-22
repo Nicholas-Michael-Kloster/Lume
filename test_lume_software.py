@@ -1,0 +1,194 @@
+"""Cross-platform packaging, GEM icon, mobile/web target, and naming hygiene tests for Lume 1.0."""
+
+from __future__ import annotations
+
+import json
+import plistlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest import mock
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import audio_fx
+import lume
+import lume_gui
+
+REPO_ROOT = Path(__file__).resolve().parent
+
+
+def _png_dimensions(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path} is not a valid PNG")
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height
+
+
+class LumeSoftwareTests(unittest.TestCase):
+    def test_lume_gem_svg_ico_and_multi_size_png_icons(self):
+        svg_path = REPO_ROOT / "assets" / "lume-icon.svg"
+        self.assertTrue(svg_path.is_file())
+        tree = ET.parse(svg_path)
+        self.assertTrue(tree.getroot().tag.endswith("svg"))
+
+        master_png = REPO_ROOT / "assets" / "lume-icon.png"
+        self.assertEqual(_png_dimensions(master_png), (512, 512))
+
+        ico_path = REPO_ROOT / "assets" / "lume-icon.ico"
+        self.assertTrue(ico_path.is_file())
+        self.assertEqual(ico_path.read_bytes()[:4], b"\x00\x00\x01\x00")
+
+        for sz in (16, 24, 32, 48, 64, 128, 192, 256, 512):
+            icon_file = REPO_ROOT / "assets" / "icons" / f"lume-{sz}.png"
+            self.assertTrue(icon_file.is_file(), f"Missing {icon_file}")
+            self.assertEqual(_png_dimensions(icon_file), (sz, sz))
+
+        ios_icon = REPO_ROOT / "apple" / "Lume" / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon-1024.png"
+        self.assertTrue(ios_icon.is_file())
+        self.assertEqual(_png_dimensions(ios_icon), (1024, 1024))
+
+        resolved = lume_gui.LumeApp._resolve_icon_paths()
+        self.assertGreaterEqual(len(resolved), 6)
+        self.assertTrue(callable(lume.cli_main))
+        self.assertTrue(callable(lume_gui.main))
+
+    def test_cross_platform_config_directories(self):
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os_env = dict()
+            with mock.patch("sys.platform", "win32"), mock.patch.dict("os.environ", {"APPDATA": "C:/Users/Test/AppData/Roaming"}, clear=True):
+                win_dir = audio_fx.get_user_config_dir()
+                self.assertEqual(win_dir.name, "Lume")
+            with mock.patch("sys.platform", "darwin"), mock.patch.dict("os.environ", os_env, clear=True):
+                mac_dir = audio_fx.get_user_config_dir()
+                self.assertEqual(mac_dir.parts[-2:], ("Application Support", "Lume"))
+            with mock.patch("sys.platform", "linux"), mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": "/tmp/xdg"}, clear=True):
+                lin_dir = audio_fx.get_user_config_dir()
+                self.assertEqual(str(lin_dir), "/tmp/xdg/lume")
+
+    def test_web_pwa_macos_windows_android_and_ios_targets_exist(self):
+        # Web / iOS PWA
+        self.assertTrue((REPO_ROOT / "web" / "index.html").is_file())
+        self.assertTrue((REPO_ROOT / "web" / "sw.js").is_file())
+        pwa_manifest = json.loads((REPO_ROOT / "web" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(pwa_manifest["name"], "Lume")
+        self.assertEqual(_png_dimensions(REPO_ROOT / "web" / "apple-touch-icon.png"), (180, 180))
+
+        # Windows
+        self.assertTrue((REPO_ROOT / "desktop" / "windows" / "Launch Lume.bat").is_file())
+        self.assertTrue((REPO_ROOT / "desktop" / "windows" / "LumeDesktop.ps1").is_file())
+        self.assertTrue((REPO_ROOT / "desktop" / "windows" / "install-windows-shortcut.ps1").is_file())
+
+        # macOS
+        mac_plist = plistlib.loads((REPO_ROOT / "desktop" / "macos" / "Info.plist").read_bytes())
+        self.assertEqual(mac_plist["CFBundleName"], "Lume")
+        self.assertEqual(mac_plist["CFBundleIdentifier"], "research.nuclide.lume.macos")
+
+        # Android
+        android_manifest = ET.parse(REPO_ROOT / "android" / "AndroidManifest.xml").getroot()
+        self.assertEqual(android_manifest.attrib.get("package"), "research.nuclide.lume")
+        # Ensure zero INTERNET permission in AndroidManifest.xml
+        perms = [el.attrib for el in android_manifest.findall("uses-permission")]
+        self.assertFalse(any("INTERNET" in str(p) for p in perms))
+
+        # Apple iOS / Xcode
+        ios_plist = plistlib.loads((REPO_ROOT / "apple" / "Lume" / "Info.plist").read_bytes())
+        self.assertEqual(ios_plist["CFBundleDisplayName"], "Lume")
+        self.assertIn("audio", ios_plist["UIBackgroundModes"])
+        self.assertTrue((REPO_ROOT / "apple" / "Lume.xcodeproj" / "project.pbxproj").is_file())
+
+    def test_extension_manifest_and_gem_icons(self):
+        manifest_path = REPO_ROOT / "extension" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "Lume")
+        self.assertIn("toggle-lume", manifest["commands"])
+        for sz_str, rel in manifest["icons"].items():
+            sz = int(sz_str)
+            p = REPO_ROOT / "extension" / rel
+            self.assertTrue(p.is_file())
+            self.assertEqual(_png_dimensions(p), (sz, sz))
+
+    def test_pyproject_metadata_and_entrypoints(self):
+        cfg = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        proj = cfg["project"]
+        self.assertEqual(proj["name"], "lume")
+        self.assertEqual(proj["version"], "1.0.0")
+        self.assertEqual(proj["scripts"]["lume"], "lume:cli_main")
+        self.assertEqual(proj["gui-scripts"]["lume-gui"], "lume_gui:main")
+
+    def test_trust_lume_cue_monotonicity(self):
+        high = audio_fx.build_trust_lume_cue(0.95)
+        mid = audio_fx.build_trust_lume_cue(0.55)
+        low = audio_fx.build_trust_lume_cue(0.15)
+        self.assertEqual(high["clarity"], "clear_and_confident")
+        self.assertEqual(mid["clarity"], "moderate_clarity")
+        self.assertEqual(low["clarity"], "hazy_and_uncertain")
+        self.assertGreater(high["gain_scale"], low["gain_scale"])
+        self.assertGreater(high["stereo_width"], low["stereo_width"])
+        self.assertFalse(any("aecho=" in f for f in high["trust_filters"]))
+        self.assertTrue(any("aecho=" in f for f in low["trust_filters"]))
+
+    def test_cli_entrypoints_run_cleanly(self):
+        p = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "lume.py"), "--header"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(len(p.stdout.strip()) > 0)
+
+    def test_ubuntu_deb_and_linux_packaging_scripts(self):
+        install_sh = REPO_ROOT / "desktop" / "linux" / "install-desktop-shortcut.sh"
+        deb_sh = REPO_ROOT / "desktop" / "linux" / "build-deb.sh"
+        apk_sh = REPO_ROOT / "android" / "build_apk.sh"
+        for script in (install_sh, deb_sh, apk_sh):
+            chk = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+
+        if shutil.which("dpkg-deb"):
+            with tempfile.TemporaryDirectory() as tmp:
+                res = subprocess.run(["bash", str(deb_sh), tmp], capture_output=True, text=True, timeout=30)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                deb_file = Path(tmp) / "lume_1.0.0_all.deb"
+                self.assertTrue(deb_file.is_file())
+                contents = subprocess.run(["dpkg-deb", "-c", str(deb_file)], capture_output=True, text=True)
+                self.assertIn("./usr/bin/lume", contents.stdout)
+                self.assertIn("./usr/bin/lume-gui", contents.stdout)
+                self.assertIn("./usr/share/applications/lume.desktop", contents.stdout)
+
+    def test_zero_legacy_wording_and_zero_em_dashes(self):
+        legacy_word = "ni" + "na"
+        text_exts = {
+            ".py", ".md", ".json", ".svg", ".js", ".txt", ".html", ".css",
+            ".toml", ".sh", ".bat", ".ps1", ".swift", ".java", ".xml", ".plist",
+            ".xcprivacy", ".pbxproj", ".yml",
+        }
+        em_offenders: list[str] = []
+        legacy_offenders: list[str] = []
+        for path in sorted(REPO_ROOT.rglob("*")):
+            if not path.is_file():
+                continue
+            rel_parts = path.relative_to(REPO_ROOT).parts
+            if any(part.startswith(".") or part in ("dist", "build", "__pycache__") for part in rel_parts):
+                if rel_parts[0] != ".github":
+                    continue
+            if legacy_word in path.name.lower():
+                legacy_offenders.append(str(path.relative_to(REPO_ROOT)))
+            if path.suffix in text_exts:
+                content = path.read_text(encoding="utf-8", errors="replace")
+                if "\u2014" in content:
+                    em_offenders.append(str(path.relative_to(REPO_ROOT)))
+                if legacy_word in content.lower():
+                    legacy_offenders.append(str(path.relative_to(REPO_ROOT)))
+        self.assertEqual(em_offenders, [], f"Found U+2014 em dashes in: {em_offenders}")
+        self.assertEqual(legacy_offenders, [], f"Found legacy wording in: {legacy_offenders}")
+
+
+if __name__ == "__main__":
+    unittest.main()

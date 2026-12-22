@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' blob: data:;" />
+  <meta name="theme-color" content="#0c0e1a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Lume" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <title>Lume</title>
+  <style>
+    :root {
+      --bg: #111322;
+      --bg-hdr: #0c0e1a;
+      --bg-card: #191c30;
+      --bg-input: #222640;
+      --bg-hover: #2d3354;
+      --bg-plot: #0d0f1c;
+      --border: #2a3050;
+      --fg: #f2f4fc;
+      --fg-muted: #9ba3c7;
+      --accent: #f35670;
+      --accent-hov: #ff6b84;
+      --indigo: #6c8cff;
+      --purple: #c084fc;
+      --hl: rgba(243, 86, 112, 0.24);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, Roboto, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    header {
+      background: var(--bg-hdr);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand svg { width: 38px; height: 38px; flex-shrink: 0; }
+    .brand-title { font-size: 18px; font-weight: 800; letter-spacing: 0.3px; line-height: 1.15; }
+    .brand-sub { font-size: 12px; color: var(--fg-muted); }
+    .hdr-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .status-pill {
+      font-size: 12px;
+      color: var(--fg-muted);
+      max-width: 240px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tabs {
+      display: inline-flex;
+      background: var(--bg-input);
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--fg-muted);
+      border: none;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      min-height: 36px;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .prog-track {
+      height: 4px;
+      background: var(--bg-hdr);
+      width: 100%;
+    }
+    .prog-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--indigo));
+      transition: width 0.18s ease;
+    }
+    main {
+      flex: 1;
+      max-width: 1020px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 14px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .hidden { display: none !important; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    button, .file-btn {
+      background: var(--bg-input);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+    button:hover, .file-btn:hover { background: var(--bg-hover); }
+    .btn-play {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      padding: 9px 20px;
+      font-weight: 700;
+    }
+    .btn-play:hover { background: var(--accent-hov); }
+    select, input[type="text"] {
+      background: var(--bg-input);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 14px;
+      min-height: 44px;
+    }
+    .grow { flex: 1; min-width: 140px; }
+    .book-bar {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .book-title { color: var(--indigo); font-weight: 700; font-size: 13px; }
+    .book-nav { display: flex; align-items: center; gap: 6px; }
+    .reader-card {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      min-height: 360px;
+    }
+    textarea#editor {
+      flex: 1;
+      width: 100%;
+      min-height: 340px;
+      background: transparent;
+      color: var(--fg);
+      border: none;
+      outline: none;
+      resize: vertical;
+      padding: 18px 20px;
+      font-family: inherit;
+      font-size: 16px;
+      line-height: 1.68;
+    }
+    .live-reader {
+      flex: 1;
+      padding: 18px 20px;
+      overflow-y: auto;
+      max-height: 62dvh;
+      font-size: 16px;
+      line-height: 1.72;
+      white-space: pre-wrap;
+    }
+    .lume-sent {
+      border-radius: 5px;
+      padding: 1px 2px;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .lume-sent:hover { background: rgba(108, 140, 255, 0.14); }
+    .lume-sent.active {
+      background: var(--hl);
+      color: #ffffff;
+      box-shadow: 0 0 0 2px rgba(243, 86, 112, 0.35);
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .card-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      gap: 8px;
+    }
+    .card-title { font-size: 14px; font-weight: 700; }
+    canvas#eqCanvas {
+      width: 100%;
+      height: 160px;
+      background: var(--bg-plot);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      touch-action: none;
+      display: block;
+      margin-bottom: 12px;
+    }
+    .eq-sliders {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+      text-align: center;
+    }
+    .eq-band label { display: block; font-size: 12px; font-weight: 700; }
+    .eq-band small { display: block; font-size: 11px; color: var(--fg-muted); margin-bottom: 6px; }
+    .eq-band input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .eq-band .db-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--accent);
+      margin-top: 4px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+    }
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 8px 0;
+    }
+    .slider-row span.lbl { width: 64px; font-size: 13px; color: var(--fg-muted); }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .slider-row span.val {
+      width: 58px;
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--accent);
+    }
+    input[type="file"] { display: none; }
+    @media (max-width: 640px) {
+      .status-pill { display: none; }
+      textarea#editor, .live-reader { padding: 14px; font-size: 15.5px; }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 100 100" role="img" aria-label="Lume GEM Icon">
+        <defs>
+          <linearGradient id="gTop" x1="24" y1="10" x2="76" y2="18" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#F35670"/><stop offset="100%" stop-color="#E63956"/>
+          </linearGradient>
+          <linearGradient id="gCrown" x1="50" y1="18" x2="50" y2="35" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#FAB2C0"/><stop offset="100%" stop-color="#F58EA3"/>
+          </linearGradient>
+        </defs>
+        <rect x="3" y="3" width="94" height="94" rx="22" fill="#13162b" stroke="#F35670" stroke-width="2.2"/>
+        <g transform="translate(50,52) scale(0.82) translate(-50,-51)">
+          <path d="M24,10 L76,10 L69,18 L31,18 Z" fill="url(#gTop)"/>
+          <path d="M24,10 L31,18 L19,35 L5,35 Z" fill="#EB4561"/>
+          <path d="M76,10 L95,35 L81,35 L69,18 Z" fill="#CF2946"/>
+          <path d="M31,18 L50,35 L19,35 Z" fill="#F3879D"/>
+          <path d="M31,18 L69,18 L50,35 Z" fill="url(#gCrown)"/>
+          <path d="M69,18 L81,35 L50,35 Z" fill="#EA637E"/>
+          <path d="M5,35 L19,35 L50,77 L50,92 Z" fill="#D2314F"/>
+          <path d="M81,35 L95,35 L50,92 L50,77 Z" fill="#DA3B59"/>
+          <path d="M19,35 L50,35 L50,77 Z" fill="#F07B92"/>
+          <path d="M50,35 L81,35 L50,77 Z" fill="#E15873"/>
+          <path fill="none" stroke="#FFE0E8" stroke-opacity="0.88" stroke-width="1.3" stroke-linejoin="round"
+                d="M24,10 L76,10 L95,35 L50,92 L5,35 Z M5,35 L95,35 M31,18 L69,18 L81,35 L50,77 L19,35 Z M50,35 L50,77"/>
+          <path fill="none" stroke="#3B242E" stroke-width="2.9" stroke-linecap="round"
+                d="M37.8,29.4 Q41.5,23.2 45.2,29.4 M54.8,29.4 Q58.5,23.2 62.2,29.4 M46.9,31.8 Q50.0,36.2 53.1,31.8"/>
+        </g>
+      </svg>
+      <div>
+        <div class="brand-title">Lume</div>
+        <div class="brand-sub">Voice Reader &amp; 5-Band Studio</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <div id="statusLbl" class="status-pill">Ready</div>
+      <div class="tabs" role="tablist">
+        <button id="tabReader" class="tab-btn active" type="button">Reader</button>
+        <button id="tabStudio" class="tab-btn" type="button">Studio &amp; EQ</button>
+      </div>
+    </div>
+  </header>
+  <div class="prog-track"><div id="progFill" class="prog-fill"></div></div>
+
+  <main>
+    <!-- READER VIEW -->
+    <section id="readerView">
+      <div class="toolbar" style="margin-bottom:10px;">
+        <button id="playBtn" class="btn-play" type="button">▶ Play</button>
+        <button id="stopBtn" type="button">■ Stop</button>
+        <select id="voiceSel" class="grow" aria-label="Voice"></select>
+        <select id="rateSel" aria-label="Speed">
+          <option value="0.75">0.75x</option>
+          <option value="0.9">0.9x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="1.15">1.15x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="1.75">1.75x</option>
+          <option value="2">2.0x</option>
+        </select>
+        <label class="file-btn" for="bookInput">Open Book</label>
+        <input id="bookInput" type="file" accept=".txt,.md,.epub,.html,.htm" />
+        <button id="clearBtn" type="button">Clear</button>
+      </div>
+
+      <div id="bookBar" class="book-bar hidden" style="margin-bottom:10px;">
+        <div id="bookTitle" class="book-title"></div>
+        <div class="book-nav">
+          <button id="prevChBtn" type="button">◀</button>
+          <select id="chapterSel" aria-label="Chapter"></select>
+          <button id="nextChBtn" type="button">▶</button>
+        </div>
+      </div>
+
+      <div class="reader-card">
+        <textarea id="editor" placeholder="Paste or type text here, or tap Open Book (.txt, .md, .epub) to begin reading aloud immediately."></textarea>
+        <div id="liveReader" class="live-reader hidden"></div>
+      </div>
+    </section>
+
+    <!-- STUDIO & 5-BAND EQ VIEW -->
+    <section id="studioView" class="hidden">
+      <div class="card" style="margin-bottom:12px;">
+        <div class="card-hdr">
+          <div class="card-title">5-Band Parametric Equalizer (drag curve or sliders)</div>
+          <button id="flatBtn" type="button" style="min-height:34px;padding:4px 12px;font-size:12px;">Flat 0 dB</button>
+        </div>
+        <canvas id="eqCanvas" width="760" height="160"></canvas>
+        <div class="eq-sliders" id="eqSliders"></div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:12px;">
+        <div class="card">
+          <div class="card-hdr"><div class="card-title">Voice Prosody</div></div>
+          <div class="slider-row">
+            <span class="lbl">Pitch</span>
+            <input id="pitchSlider" type="range" min="0.5" max="1.5" step="0.05" value="0.95" />
+            <span id="pitchVal" class="val">0.95x</span>
+          </div>
+          <div class="slider-row">
+            <span class="lbl">Pace</span>
+            <input id="paceSlider" type="range" min="0.6" max="2.0" step="0.05" value="1.00" />
+            <span id="paceVal" class="val">1.00x</span>
+          </div>
+          <div class="slider-row">
+            <span class="lbl">Volume</span>
+            <input id="volSlider" type="range" min="0.2" max="1.0" step="0.05" value="1.00" />
+            <span id="volVal" class="val">100%</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">Studio Curves &amp; WebAudio DSP</div>
+            <button id="surpriseBtn" type="button" style="min-height:34px;padding:4px 12px;font-size:12px;background:#c084fc;color:#111322;border:none;">Surprise Me</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <select id="presetSel" aria-label="EQ Preset">
+              <option value="zoe_velvet" selected>Zoe Velvet Studio (+2.5, -1.5, +0.5, +2.0, +3.5 dB)</option>
+              <option value="flat">Flat / Clean (0 dB)</option>
+              <option value="podcast_pro">Podcast Pro (+2.0, -2.0, +1.0, +3.0, +2.5 dB)</option>
+              <option value="fireside">Fireside Reading (+3.5, +1.5, 0.0, -1.0, -2.5 dB)</option>
+              <option value="cathedral">Cathedral Air (+1.5, -1.0, +0.5, +2.5, +4.5 dB)</option>
+              <option value="whisper_asmr">Whisper Intimate (+2.0, -2.5, 0.0, +2.5, +5.0 dB)</option>
+              <option value="vinyl_lofi">Analog Vinyl (+3.0, +2.0, -0.5, -2.0, -4.5 dB)</option>
+            </select>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="auditionVoiceBtn" class="btn-play" type="button">Preview Voice</button>
+              <button id="auditionToneBtn" type="button">Test 5-Band EQ Chord</button>
+              <label class="file-btn" for="audioFileInput">Filter Audio File</label>
+              <input id="audioFileInput" type="file" accept="audio/*" />
+            </div>
+            <audio id="studioAudio" controls class="hidden" style="width:100%;margin-top:4px;"></audio>
+          </div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <button id="exportPresetBtn" type="button">Export Preset JSON</button>
+        <label class="file-btn" for="importPresetInput">Import Preset JSON</label>
+        <input id="importPresetInput" type="file" accept=".json" />
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(() => {
+  const BANDS = [
+    { key: 'warmth',   freq: 120,  type: 'lowshelf',  label: 'Warmth',   hz: '120 Hz' },
+    { key: 'body',     freq: 350,  type: 'peaking',   label: 'Body',     hz: '350 Hz' },
+    { key: 'mid',      freq: 1200, type: 'peaking',   label: 'Mid',      hz: '1.2 kHz' },
+    { key: 'presence', freq: 3200, type: 'peaking',   label: 'Presence', hz: '3.2 kHz' },
+    { key: 'air',      freq: 9000, type: 'highshelf', label: 'Air',      hz: '9 kHz' }
+  ];
+  const PRESETS = {
+    zoe_velvet:   { warmth: 2.5, body: -1.5, mid: 0.5,  presence: 2.0,  air: 3.5 },
+    flat:         { warmth: 0.0, body: 0.0,  mid: 0.0,  presence: 0.0,  air: 0.0 },
+    podcast_pro:  { warmth: 2.0, body: -2.0, mid: 1.0,  presence: 3.0,  air: 2.5 },
+    fireside:     { warmth: 3.5, body: 1.5,  mid: 0.0,  presence: -1.0, air: -2.5 },
+    cathedral:    { warmth: 1.5, body: -1.0, mid: 0.5,  presence: 2.5,  air: 4.5 },
+    whisper_asmr: { warmth: 2.0, body: -2.5, mid: 0.0,  presence: 2.5,  air: 5.0 },
+    vinyl_lofi:   { warmth: 3.0, body: 2.0,  mid: -0.5, presence: -2.0, air: -4.5 }
+  };
+
+  let eq = { ...PRESETS.zoe_velvet };
+  let pitch = 0.95, rate = 1.0, volume = 1.0;
+  let chapters = [], chapterIdx = 0, bookKey = '';
+  let chunks = [], chunkIdx = 0, playing = false, paused = false, speakGen = 0;
+  let voices = [];
+
+  const $ = id => document.getElementById(id);
+  const statusLbl = $('statusLbl'), progFill = $('progFill');
+  const editor = $('editor'), liveReader = $('liveReader');
+  const playBtn = $('playBtn'), stopBtn = $('stopBtn');
+  const voiceSel = $('voiceSel'), rateSel = $('rateSel');
+
+  try {
+    const saved = JSON.parse(localStorage.getItem('lume_studio_state') || 'null');
+    if (saved && saved.eq) eq = { ...eq, ...saved.eq };
+    if (saved && typeof saved.pitch === 'number') pitch = saved.pitch;
+    if (saved && typeof saved.rate === 'number') rate = saved.rate;
+    if (saved && typeof saved.volume === 'number') volume = saved.volume;
+  } catch (_) {}
+
+  function saveStudioState() {
+    try {
+      localStorage.setItem('lume_studio_state', JSON.stringify({ eq, pitch, rate, volume }));
+    } catch (_) {}
+  }
+
+  // Tabs
+  function setTab(mode) {
+    const isStudio = mode === 'studio';
+    $('readerView').classList.toggle('hidden', isStudio);
+    $('studioView').classList.toggle('hidden', !isStudio);
+    $('tabReader').classList.toggle('active', !isStudio);
+    $('tabStudio').classList.toggle('active', isStudio);
+    if (isStudio) setTimeout(drawEQ, 20);
+  }
+  $('tabReader').onclick = () => setTab('reader');
+  $('tabStudio').onclick = () => setTab('studio');
+
+  // Native bridge detection (Android APK, iPhone/macOS WKWebView, or Web Speech API)
+  const hasAndroidTTS = () => typeof window.LumeNativeTTS !== 'undefined';
+  const hasAppleTTS   = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lumeNativeTTS);
+
+  function loadVoices() {
+    voiceSel.innerHTML = '';
+    if (hasAndroidTTS()) {
+      try {
+        const list = JSON.parse(window.LumeNativeTTS.getVoices() || '[]');
+        voices = list;
+        if (!list.length) voiceSel.add(new Option('Android Neural Voice', 'default'));
+        else list.forEach(v => voiceSel.add(new Option(v.label || v.name, v.name)));
+      } catch (_) {
+        voiceSel.add(new Option('Android System Voice', 'default'));
+      }
+      return;
+    }
+    if (hasAppleTTS() && (!window.speechSynthesis || !speechSynthesis.getVoices().length)) {
+      voiceSel.add(new Option('Apple iOS / macOS Neural Voice', 'default'));
+      window.webkit.messageHandlers.lumeNativeTTS.postMessage({ action: 'listVoices' });
+      return;
+    }
+    if (window.speechSynthesis) {
+      const all = speechSynthesis.getVoices();
+      const en = all.filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+      voices = en.length ? en : all;
+      voices.forEach((v, idx) => {
+        const clean = v.name.replace(/ Online$/, '').replace(/ \(Natural\)$/, '');
+        voiceSel.add(new Option(`${clean} (${v.lang})`, String(idx)));
+      });
+      if (!voices.length) voiceSel.add(new Option('System Default Voice', '0'));
+    } else {
+      voiceSel.add(new Option('Default Voice', '0'));
+    }
+  }
+  window.__onLumeAppleVoices = list => {
+    if (!Array.isArray(list) || !list.length) return;
+    voiceSel.innerHTML = '';
+    list.forEach(v => voiceSel.add(new Option(`${v.name} (${v.lang})`, v.id)));
+  };
+  loadVoices();
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = loadVoices;
+
+  // Low-latency sentence splitter (chunk 0 <= 120 chars for instant first-word start)
+  function splitSentences(text) {
+    const raw = text.match(/[^.!?\n]+[.!?\n]+|[^.!?\n]+$/g) || [text];
+    const out = [];
+    for (const part of raw) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const limit = out.length === 0 ? 120 : 280;
+      if (trimmed.length <= limit) {
+        out.push(trimmed);
+      } else {
+        const words = trimmed.split(/\s+/);
+        let buf = '';
+        for (const w of words) {
+          const curLim = out.length === 0 ? 120 : 280;
+          if (buf && (buf.length + 1 + w.length) > curLim) {
+            out.push(buf);
+            buf = w;
+          } else {
+            buf = buf ? `${buf} ${w}` : w;
+          }
+        }
+        if (buf) out.push(buf);
+      }
+    }
+    return out;
+  }
+
+  function renderLiveSentences() {
+    liveReader.innerHTML = '';
+    chunks.forEach((c, i) => {
+      const sp = document.createElement('span');
+      sp.className = 'lume-sent' + (i === chunkIdx ? ' active' : '');
+      sp.dataset.idx = String(i);
+      sp.textContent = c + ' ';
+      sp.onclick = () => {
+        chunkIdx = i;
+        playing = true;
+        paused = false;
+        playBtn.textContent = '⏸ Pause';
+        speakActiveChunk();
+      };
+      liveReader.appendChild(sp);
+    });
+  }
+
+  function highlightActive() {
+    const nodes = liveReader.querySelectorAll('.lume-sent');
+    nodes.forEach((n, i) => {
+      const act = i === chunkIdx;
+      n.classList.toggle('active', act);
+      if (act) n.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    const pct = chunks.length ? ((chunkIdx + 1) / chunks.length) * 100 : 0;
+    progFill.style.width = `${pct.toFixed(1)}%`;
+    statusLbl.textContent = chunks.length ? `Speaking ${chunkIdx + 1}/${chunks.length}` : 'Ready';
+  }
+
+  function cancelNativeOrWebSpeech() {
+    if (hasAndroidTTS()) {
+      try { window.LumeNativeTTS.stop(); } catch (_) {}
+    } else if (hasAppleTTS()) {
+      try { window.webkit.messageHandlers.lumeNativeTTS.postMessage({ action: 'stop' }); } catch (_) {}
+    } else if (window.speechSynthesis) {
+      speechSynthesis.cancel();
+    }
+  }
+
+  window.__onLumeNativeDone = gen => {
+    if (Number(gen) !== speakGen || !playing) return;
+    advanceNextChunk();
+  };
+
+  function advanceNextChunk() {
+    chunkIdx += 1;
+    if (chunkIdx < chunks.length) {
+      speakActiveChunk();
+    } else if (chapters.length && chapterIdx < chapters.length - 1) {
+      loadChapter(chapterIdx + 1, true);
+    } else {
+      stopPlayback(true);
+    }
+  }
+
+  function speakActiveChunk() {
+    const myGen = ++speakGen;
+    cancelNativeOrWebSpeech();
+    if (chunkIdx >= chunks.length) {
+      stopPlayback(true);
+      return;
+    }
+    highlightActive();
+    const sentence = chunks[chunkIdx];
+
+    if (hasAndroidTTS()) {
+      window.LumeNativeTTS.speak(sentence, String(voiceSel.value || ''), Number(rate), Number(pitch), Number(myGen));
+      return;
+    }
+    if (hasAppleTTS()) {
+      window.webkit.messageHandlers.lumeNativeTTS.postMessage({
+        action: 'speak', text: sentence, voice: String(voiceSel.value || ''),
+        rate: Number(rate), pitch: Number(pitch), volume: Number(volume), gen: myGen
+      });
+      return;
+    }
+    if (window.speechSynthesis) {
+      const utt = new SpeechSynthesisUtterance(sentence);
+      const vIdx = parseInt(voiceSel.value, 10);
+      if (!isNaN(vIdx) && voices[vIdx]) utt.voice = voices[vIdx];
+      utt.rate = rate;
+      utt.pitch = pitch;
+      utt.volume = volume;
+      utt.onend = () => { if (myGen === speakGen && playing) advanceNextChunk(); };
+      utt.onerror = ev => {
+        if (myGen !== speakGen || !playing) return;
+        if (ev && (ev.error === 'canceled' || ev.error === 'interrupted')) return;
+        advanceNextChunk();
+      };
+      speechSynthesis.speak(utt);
+    }
+  }
+
+  function startOrPause() {
+    if (playing) {
+      playing = false;
+      paused = true;
+      playBtn.textContent = '▶ Play';
+      statusLbl.textContent = 'Paused';
+      if (!hasAndroidTTS() && !hasAppleTTS() && window.speechSynthesis) speechSynthesis.pause();
+      else cancelNativeOrWebSpeech();
+      return;
+    }
+    if (paused) {
+      playing = true;
+      paused = false;
+      playBtn.textContent = '⏸ Pause';
+      if (!hasAndroidTTS() && !hasAppleTTS() && window.speechSynthesis && speechSynthesis.paused) {
+        speechSynthesis.resume();
+      } else {
+        speakActiveChunk();
+      }
+      return;
+    }
+    const text = editor.value.trim();
+    if (!text) {
+      statusLbl.textContent = 'Paste text or open a book first';
+      editor.focus();
+      return;
+    }
+    chunks = splitSentences(text);
+    if (!chunks.length) return;
+    chunkIdx = 0;
+    playing = true;
+    paused = false;
+    playBtn.textContent = '⏸ Pause';
+    editor.classList.add('hidden');
+    liveReader.classList.remove('hidden');
+    renderLiveSentences();
+    speakActiveChunk();
+  }
+
+  function stopPlayback(finished = false) {
+    speakGen += 1;
+    playing = false;
+    paused = false;
+    cancelNativeOrWebSpeech();
+    playBtn.textContent = '▶ Play';
+    progFill.style.width = '0%';
+    liveReader.classList.add('hidden');
+    editor.classList.remove('hidden');
+    statusLbl.textContent = finished ? 'Done' : 'Ready';
+  }
+
+  playBtn.onclick = startOrPause;
+  stopBtn.onclick = () => stopPlayback(false);
+  $('clearBtn').onclick = () => {
+    stopPlayback(false);
+    chapters = [];
+    bookKey = '';
+    $('bookBar').classList.add('hidden');
+    editor.value = '';
+  };
+
+  rateSel.onchange = () => {
+    rate = parseFloat(rateSel.value);
+    $('paceSlider').value = String(rate);
+    $('paceVal').textContent = `${rate.toFixed(2)}x`;
+    saveStudioState();
+    if (playing) speakActiveChunk();
+  };
+  voiceSel.onchange = () => { if (playing) speakActiveChunk(); };
+
+  // Book & offline EPUB / TXT / Markdown loader
+  async function parseEpubFile(file) {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+    // Locate End of Central Directory (0x06054b50)
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('Invalid EPUB ZIP archive');
+    const cdCount = view.getUint16(eocd + 10, true);
+    const cdOffset = view.getUint32(eocd + 16, true);
+    let ptr = cdOffset;
+    const entries = [];
+    const dec = new TextDecoder();
+    for (let i = 0; i < cdCount; i++) {
+      if (view.getUint32(ptr, true) !== 0x02014b50) break;
+      const method = view.getUint16(ptr + 10, true);
+      const compSize = view.getUint32(ptr + 20, true);
+      const nameLen = view.getUint16(ptr + 28, true);
+      const extraLen = view.getUint16(ptr + 30, true);
+      const commLen = view.getUint16(ptr + 32, true);
+      const lfhOffset = view.getUint32(ptr + 42, true);
+      const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+      entries.push({ name, method, compSize, lfhOffset });
+      ptr += 46 + nameLen + extraLen + commLen;
+    }
+
+    async function extractEntry(ent) {
+      const lNameLen = view.getUint16(ent.lfhOffset + 26, true);
+      const lExtraLen = view.getUint16(ent.lfhOffset + 28, true);
+      const start = ent.lfhOffset + 30 + lNameLen + lExtraLen;
+      const slice = bytes.subarray(start, start + ent.compSize);
+      if (ent.method === 0) return dec.decode(slice);
+      if (ent.method === 8 && typeof DecompressionStream !== 'undefined') {
+        const ds = new DecompressionStream('deflate-raw');
+        const writer = ds.writable.getWriter();
+        writer.write(slice);
+        writer.close();
+        const outBuf = await new Response(ds.readable).arrayBuffer();
+        return dec.decode(outBuf);
+      }
+      return '';
+    }
+
+    const htmlEntries = entries
+      .filter(e => /\.(xhtml|html|htm)$/i.test(e.name) && !/(toc|nav|cover|copyright)/i.test(e.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const loaded = [];
+    const parser = new DOMParser();
+    for (const ent of htmlEntries) {
+      const rawHtml = await extractEntry(ent);
+      if (!rawHtml) continue;
+      const doc = parser.parseFromString(rawHtml, 'text/html');
+      const txt = (doc.body ? doc.body.innerText || doc.body.textContent : '').replace(/\n{3,}/g, '\n\n').trim();
+      if (txt.length < 160) continue;
+      const h = doc.querySelector('h1, h2, h3');
+      const title = (h && h.textContent.trim()) || ent.name.split('/').pop().replace(/\.\w+$/, '');
+      loaded.push({ title, text: txt });
+    }
+    return loaded;
+  }
+
+  function loadChapter(idx, autoPlay = false) {
+    if (!chapters.length) return;
+    stopPlayback(false);
+    chapterIdx = Math.max(0, Math.min(idx, chapters.length - 1));
+    editor.value = chapters[chapterIdx].text;
+    $('chapterSel').value = String(chapterIdx);
+    $('prevChBtn').disabled = chapterIdx === 0;
+    $('nextChBtn').disabled = chapterIdx >= chapters.length - 1;
+    if (bookKey) {
+      try { localStorage.setItem(`lume_prog_${bookKey}`, String(chapterIdx)); } catch (_) {}
+    }
+    if (autoPlay) startOrPause();
+  }
+
+  $('bookInput').onchange = async ev => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    stopPlayback(false);
+    statusLbl.textContent = `Loading ${file.name}...`;
+    try {
+      if (/\.epub$/i.test(file.name)) {
+        chapters = await parseEpubFile(file);
+      } else {
+        const raw = await file.text();
+        const text = /\.html?$/i.test(file.name)
+          ? (new DOMParser().parseFromString(raw, 'text/html').body.textContent || '').trim()
+          : raw.trim();
+        const parts = text.split(/\n(?=(?:Chapter|CHAPTER|Part|PART)\s+\d+)/);
+        if (parts.length > 1) {
+          chapters = parts.map((p, i) => ({ title: p.split('\n')[0].slice(0, 50) || `Section ${i + 1}`, text: p.trim() }));
+        } else {
+          const words = text.split(/\s+/);
+          chapters = [];
+          for (let i = 0; i < words.length; i += 1500) {
+            chapters.push({ title: `Part ${Math.floor(i / 1500) + 1}`, text: words.slice(i, i + 1500).join(' ') });
+          }
+        }
+      }
+      if (!chapters.length) {
+        statusLbl.textContent = 'Could not extract readable chapters';
+        return;
+      }
+      bookKey = file.name;
+      $('bookTitle').textContent = `${file.name} (${chapters.length} ch)`;
+      const sel = $('chapterSel');
+      sel.innerHTML = '';
+      chapters.forEach((c, i) => sel.add(new Option(`${i + 1}. ${c.title}`, String(i))));
+      $('bookBar').classList.remove('hidden');
+      const savedIdx = parseInt(localStorage.getItem(`lume_prog_${bookKey}`) || '0', 10) || 0;
+      loadChapter(savedIdx, false);
+      statusLbl.textContent = `Loaded ${file.name}`;
+    } catch (err) {
+      statusLbl.textContent = `Load error: ${err.message || err}`;
+    }
+  };
+  $('chapterSel').onchange = () => loadChapter(parseInt($('chapterSel').value, 10), false);
+  $('prevChBtn').onclick = () => loadChapter(chapterIdx - 1, false);
+  $('nextChBtn').onclick = () => loadChapter(chapterIdx + 1, false);
+
+  // 5-Band Equalizer Canvas + Sliders + Web Audio API BiquadFilterNode Chain
+  const eqCanvas = $('eqCanvas');
+  const eqSliders = $('eqSliders');
+  const sliderInputs = {}, dbLabels = {};
+  let dragBand = -1;
+
+  BANDS.forEach((b, idx) => {
+    const col = document.createElement('div');
+    col.className = 'eq-band';
+    col.innerHTML = `<label>${b.label}</label><small>${b.hz}</small>`;
+    const inp = document.createElement('input');
+    inp.type = 'range'; inp.min = '-12'; inp.max = '12'; inp.step = '0.5';
+    inp.value = String(eq[b.key] || 0);
+    const val = document.createElement('div');
+    val.className = 'db-val';
+    val.textContent = `${(eq[b.key] >= 0 ? '+' : '') + Number(eq[b.key]).toFixed(1)} dB`;
+    inp.oninput = () => {
+      eq[b.key] = parseFloat(inp.value);
+      val.textContent = `${(eq[b.key] >= 0 ? '+' : '') + eq[b.key].toFixed(1)} dB`;
+      updateWebAudioEQ();
+      drawEQ();
+      saveStudioState();
+    };
+    col.append(inp, val);
+    eqSliders.appendChild(col);
+    sliderInputs[b.key] = inp;
+    dbLabels[b.key] = val;
+  });
+
+  function syncEQWidgets() {
+    BANDS.forEach(b => {
+      const g = Number(eq[b.key] || 0);
+      sliderInputs[b.key].value = String(g);
+      dbLabels[b.key].textContent = `${(g >= 0 ? '+' : '') + g.toFixed(1)} dB`;
+    });
+    updateWebAudioEQ();
+    drawEQ();
+    saveStudioState();
+  }
+
+  function drawEQ() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = eqCanvas.getBoundingClientRect();
+    const w = Math.max(300, rect.width || 720);
+    const h = Math.max(140, rect.height || 160);
+    eqCanvas.width = Math.round(w * dpr);
+    eqCanvas.height = Math.round(h * dpr);
+    const ctx = eqCanvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const padX = 40, padY = 18;
+    const x0 = padX, x1 = w - padX, y0 = padY, y1 = h - padY - 12;
+    const yZero = (y0 + y1) / 2;
+
+    ctx.font = '11px system-ui, sans-serif';
+    [12, 6, 0, -6, -12].forEach(db => {
+      const y = y0 + ((12 - db) / 24) * (y1 - y0);
+      ctx.strokeStyle = db === 0 ? '#353c63' : '#1c2036';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+      if (db === 12 || db === 0 || db === -12) {
+        ctx.fillStyle = '#9ba3c7';
+        ctx.textAlign = 'right';
+        ctx.fillText(db === 0 ? '0 dB' : `${db > 0 ? '+' : ''}${db}`, x0 - 6, y + 4);
+      }
+    });
+
+    const pts = BANDS.map((b, i) => {
+      const x = x0 + (i / (BANDS.length - 1)) * (x1 - x0);
+      const y = y0 + ((12 - (eq[b.key] || 0)) / 24) * (y1 - y0);
+      return { x, y, b };
+    });
+
+    pts.forEach(p => {
+      ctx.strokeStyle = '#1c2036';
+      ctx.beginPath(); ctx.moveTo(p.x, y0); ctx.lineTo(p.x, y1); ctx.stroke();
+      ctx.fillStyle = '#9ba3c7';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.b.hz, p.x, y1 + 16);
+    });
+
+    // Smooth curve fill + stroke
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, yZero);
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.lineTo(p.x, p.y);
+      else {
+        const prev = pts[i - 1];
+        const cx = (prev.x + p.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, p.y, p.x, p.y);
+      }
+    });
+    ctx.lineTo(pts[pts.length - 1].x, yZero);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(243, 86, 112, 0.16)';
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else {
+        const prev = pts[i - 1];
+        const cx = (prev.x + p.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, p.y, p.x, p.y);
+      }
+    });
+    ctx.strokeStyle = '#f35670';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    pts.forEach((p, i) => {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, i === dragBand ? 7 : 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = i === dragBand ? '#c084fc' : '#f35670';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    });
+  }
+
+  function pointerToEQ(ev) {
+    const rect = eqCanvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    const padX = 40, padY = 18;
+    const x0 = padX, x1 = rect.width - padX, y0 = padY, y1 = rect.height - padY - 12;
+    if (dragBand < 0) {
+      let best = 0, bestDist = 1e9;
+      BANDS.forEach((_, i) => {
+        const bx = x0 + (i / (BANDS.length - 1)) * (x1 - x0);
+        const d = Math.abs(bx - x);
+        if (d < bestDist) { bestDist = d; best = i; }
+      });
+      dragBand = best;
+    }
+    const frac = Math.max(0, Math.min(1, (y - y0) / Math.max(1, y1 - y0)));
+    const gain = Math.round((12 - frac * 24) * 2) / 2;
+    eq[BANDS[dragBand].key] = gain;
+    syncEQWidgets();
+  }
+  eqCanvas.addEventListener('pointerdown', ev => { dragBand = -1; eqCanvas.setPointerCapture(ev.pointerId); pointerToEQ(ev); });
+  eqCanvas.addEventListener('pointermove', ev => { if (dragBand >= 0) pointerToEQ(ev); });
+  eqCanvas.addEventListener('pointerup',   () => { dragBand = -1; drawEQ(); });
+  window.addEventListener('resize', () => { if (!$('studioView').classList.contains('hidden')) drawEQ(); });
+
+  $('flatBtn').onclick = () => { eq = { ...PRESETS.flat }; $('presetSel').value = 'flat'; syncEQWidgets(); };
+  $('presetSel').onchange = () => {
+    const p = PRESETS[$('presetSel').value];
+    if (p) { eq = { ...p }; syncEQWidgets(); }
+  };
+  $('surpriseBtn').onclick = () => {
+    BANDS.forEach(b => { eq[b.key] = Math.round((Math.random() * 10 - 4.5) * 2) / 2; });
+    syncEQWidgets();
+  };
+
+  $('pitchSlider').value = String(pitch);
+  $('pitchVal').textContent = `${pitch.toFixed(2)}x`;
+  $('paceSlider').value = String(rate);
+  $('paceVal').textContent = `${rate.toFixed(2)}x`;
+  $('volSlider').value = String(volume);
+  $('volVal').textContent = `${Math.round(volume * 100)}%`;
+
+  $('pitchSlider').oninput = ev => { pitch = parseFloat(ev.target.value); $('pitchVal').textContent = `${pitch.toFixed(2)}x`; saveStudioState(); };
+  $('paceSlider').oninput  = ev => { rate = parseFloat(ev.target.value); $('paceVal').textContent = `${rate.toFixed(2)}x`; saveStudioState(); };
+  $('volSlider').oninput   = ev => { volume = parseFloat(ev.target.value); $('volVal').textContent = `${Math.round(volume * 100)}%`; saveStudioState(); };
+
+  // Real Web Audio API 5-Band BiquadFilterNode DSP Graph
+  let audioCtx = null, filterNodes = [], mediaSourceConnected = false;
+  function ensureAudioGraph() {
+    if (audioCtx) return audioCtx;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    audioCtx = new Ctx();
+    filterNodes = BANDS.map(b => {
+      const f = audioCtx.createBiquadFilter();
+      f.type = b.type;
+      f.frequency.value = b.freq;
+      f.Q.value = 1.0;
+      f.gain.value = eq[b.key] || 0;
+      return f;
+    });
+    for (let i = 0; i < filterNodes.length - 1; i++) filterNodes[i].connect(filterNodes[i + 1]);
+    filterNodes[filterNodes.length - 1].connect(audioCtx.destination);
+    return audioCtx;
+  }
+
+  function updateWebAudioEQ() {
+    if (!filterNodes.length) return;
+    BANDS.forEach((b, i) => { filterNodes[i].gain.value = eq[b.key] || 0; });
+  }
+
+  $('auditionVoiceBtn').onclick = () => {
+    editor.value = editor.value.trim() || 'Starlight gathers gently over the quiet hills while Lume Studio shapes every frequency.';
+    setTab('reader');
+    stopPlayback(false);
+    startOrPause();
+  };
+
+  $('auditionToneBtn').onclick = () => {
+    const ctx = ensureAudioGraph();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume();
+    const now = ctx.currentTime;
+    [220, 329.63, 440, 659.25, 1318.5].forEach(freq => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.exponentialRampToValueAtTime(0.08 * volume, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.4);
+      osc.connect(g);
+      g.connect(filterNodes[0]);
+      osc.start(now);
+      osc.stop(now + 1.45);
+    });
+  };
+
+  $('audioFileInput').onchange = ev => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const ctx = ensureAudioGraph();
+    const player = $('studioAudio');
+    player.src = URL.createObjectURL(file);
+    player.classList.remove('hidden');
+    if (ctx && !mediaSourceConnected) {
+      const src = ctx.createMediaElementSource(player);
+      src.connect(filterNodes[0]);
+      mediaSourceConnected = true;
+    }
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+    player.play();
+  };
+
+  $('exportPresetBtn').onclick = () => {
+    const blob = new Blob([JSON.stringify({ name: 'lume_preset', eq, pitch, rate, volume }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'lume-preset.json';
+    a.click();
+  };
+  $('importPresetInput').onchange = async ev => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.eq) eq = { ...eq, ...data.eq };
+      syncEQWidgets();
+      statusLbl.textContent = `Imported ${file.name}`;
+    } catch (_) {
+      statusLbl.textContent = 'Invalid JSON preset';
+    }
+  };
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
