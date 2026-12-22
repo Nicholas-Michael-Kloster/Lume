@@ -1,35 +1,76 @@
-<p align="center">
+<div align="center">
+
+<p>
   <img src="assets/lume-header.svg" alt="Lume 1.0 - Neural Voice Reader and 5-Band Studio" width="100%" />
 </p>
 
-<p align="center">
-  <img src="assets/lume-icon.svg" alt="Lume GEM Application Icon" width="96" height="96" />
+<p>
+  <img src="assets/lume-icon.svg" alt="Lume GEM Application Icon" width="88" height="88" />
 </p>
 
 # Lume 1.0
 
-Lume 1.0 is an open source, low-latency neural text-to-speech application, multi-format book reader, and 5-band equalizer voice studio for **Linux, Ubuntu, Windows, macOS, Android, and iPhone (iOS)**.
+**Low-latency open source neural voice reader, multi-format book player, and 5-band parametric equalizer studio for Linux, Ubuntu, Windows, macOS, Android, and iPhone.**
 
-Lume eliminates startup delay on long books by splitting chapter prose into a compact `<= 120`-character lead-in sentence followed by a 3-chunk asynchronous lookahead prefetch queue. First audio begins in under half a second even on 50,000-word books, while subsequent sentences stream back-to-back with live active-sentence highlighting and zero inter-sentence synthesis gaps.
+<p>
+  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume_1.0.0_all.deb"><img src="https://img.shields.io/badge/Ubuntu_%2F_Debian-.deb_Package-f35670?style=for-the-badge" alt="Download Ubuntu Debian .deb" /></a>
+  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-linux.tar.gz"><img src="https://img.shields.io/badge/Linux-Portable_.tar.gz-1e2440?style=for-the-badge" alt="Download Linux tar.gz" /></a>
+  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-windows-x64.zip"><img src="https://img.shields.io/badge/Windows_10%2F11-.zip_Bundle-3b82f6?style=for-the-badge" alt="Download Windows zip" /></a>
+</p>
+<p>
+  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-macos.zip"><img src="https://img.shields.io/badge/macOS_13%2B-Lume.app_Bundle-111827?style=for-the-badge" alt="Download macOS Lume.app" /></a>
+  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/Lume-v1.0.0-android.apk"><img src="https://img.shields.io/badge/Android_8.0%2B-Signed_.apk-059669?style=for-the-badge" alt="Download Android APK" /></a>
+  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-ios-xcode.zip"><img src="https://img.shields.io/badge/iPhone_%2F_iOS_17%2B-Xcode_%2B_Web_App-6c8cff?style=for-the-badge" alt="Download iPhone iOS Xcode Bundle" /></a>
+</p>
 
-- **Clean Two-Mode Studio GUI (`Reader` | `Studio & EQ`):** Keeps the reading canvas uncluttered with one transport bar, live sentence highlighting, selection reading, and a vertical chapter bookmark bar, while docking the interactive 5-band EQ curve canvas, prosody faders, voice search, and A/B audition tools in the `Studio & EQ` tab.
-- **Six-Platform Support with the Lume GEM Icon:** Ships native installers and bundles for **Ubuntu / Debian** (`.deb`), **Linux** (XDG `.desktop` + Hicolor icons + `.tar.gz`), **Windows 10/11** (`.zip` with `.ico` Start Menu shortcut and zero-Python Edge WebView fallback), **macOS** (`Lume.app` bundle with CoreAudio `afplay` fallback), **Android** (signed offline `.apk` bridging `android.speech.tts.TextToSpeech`), and **iPhone / iPad** (`Lume.xcodeproj` SwiftUI + `WKWebView` + `AVSpeechSynthesizer` background audio + offline Home Screen Web App).
-- **24 Calibrated Voices & 5-Band Equalizer:** Shapes Warmth (`120 Hz`), Body (`350 Hz`), Mid (`1.2 kHz`), Presence (`3.2 kHz`), and Air (`9 kHz`) across `-12 dB` to `+12 dB` alongside 10 audio filtergraph presets, optional Zoe x Natasha 44.1 kHz 3D binaural DSP fusion, and epistemic confidence cues (`build_trust_lume_cue`).
+<p>
+  <img src="assets/screenshots/lume-showcase.jpg" alt="Lume 1.0 running across Desktop Reader, 5-Band Parametric Equalizer Studio, and Mobile Reader" width="100%" />
+</p>
+
+</div>
+
+---
+
+## Overview
+
+Lume 1.0 reads TXT, PDF, EPUB, and Markdown books or pasted articles aloud with sub-second startup latency and real-time 5-band equalization.
+
+Lume eliminates the long wait after pressing Play on large chapters by splitting prose into a compact `<= 120`-character lead-in sentence followed by a 3-chunk asynchronous lookahead prefetch queue. Speech begins in under half a second even on 50,000-word books, while subsequent sentences synthesize ahead of playback for gapless transitions and live sentence highlighting.
+
+- **Clean Two-Mode Studio GUI (`Reader` | `Studio & EQ`):** Keeps the reading desk uncluttered with a single transport bar, live highlighted sentence tracking, selection reading, slim progress bar, and vertical chapter bookmark strip, while docking the interactive 5-band parametric equalizer, voice search, prosody sliders, and A/B audition tools inside `Studio & EQ`.
+- **Six-Platform Native & Web Support:** Ships ready-to-run builds with the faceted **Lume GEM** application icon across **Ubuntu / Debian** (`.deb`), **Linux** (XDG `.desktop` + 9 Hicolor icon sizes + `.tar.gz`), **Windows 10/11** (`Launch Lume.bat` + `.ico` shortcut installer + zero-Python `LumeDesktop.ps1` fallback), **macOS** (`Lume.app` + CoreAudio `afplay` fallback), **Android** (v2/v3-signed `.apk` bridging `android.speech.tts.TextToSpeech` with zero `INTERNET` permission), and **iPhone / iOS** (`Lume.xcodeproj` SwiftUI + `AVSpeechSynthesizer` background audio + offline Home Screen Web App).
+- **24 Calibrated Voices & 5-Band Equalizer:** Sculpts Warmth (`120 Hz`), Body (`350 Hz`), Mid (`1.2 kHz`), Presence (`3.2 kHz`), and Air (`9 kHz`) from `-12 dB` to `+12 dB` alongside 10 studio filtergraph presets, optional Zoe x Natasha 44.1 kHz 3D binaural DSP fusion, and epistemic confidence audio cues (`build_trust_lume_cue`).
+
+---
+
+## Screenshots
+
+### Desktop Reader & Docked 5-Band Equalizer Studio
+
+| Reader View (Live Sentence Highlight & Chapter Tabs) | Studio & 5-Band Parametric Equalizer |
+|:---:|:---:|
+| <img src="assets/screenshots/lume-desktop-reader.png" alt="Lume 1.0 Desktop Reader with live sentence highlight and chapter bookmarks" width="100%" /> | <img src="assets/screenshots/lume-desktop-studio.png" alt="Lume 1.0 Docked 5-Band Parametric Equalizer and Voice Studio" width="100%" /> |
+
+### Mobile App (iPhone / iOS & Android)
+
+<p align="center">
+  <img src="assets/screenshots/lume-mobile-pair.png" alt="Lume 1.0 Mobile Reader and 5-Band Touch Equalizer on iPhone and Android" width="92%" />
+</p>
 
 ---
 
 ## Cross-Platform Quick Start
 
-| Platform | Artifact / Entrypoint | How to Install & Run |
-|----------|-----------------------|----------------------|
-| **Ubuntu / Debian** | `dist/lume_1.0.0_all.deb` | `bash desktop/linux/build-deb.sh && sudo dpkg -i dist/lume_1.0.0_all.deb` then launch **Lume** from the Ubuntu app grid or run `lume-gui`. |
-| **Linux (Any Distro)** | `desktop/linux/install-desktop-shortcut.sh` | `pip install -e . && bash desktop/linux/install-desktop-shortcut.sh` installs `lume`, `lume-gui`, `Lume.desktop`, and 9 Hicolor GEM icon sizes (`16x16` to `512x512` + SVG). |
-| **Windows 10 / 11** | `desktop/windows/Launch Lume.bat` | Double-click `Launch Lume.bat` (runs `lume_gui.py` via `pythonw` or falls back automatically to zero-Python `LumeDesktop.ps1`); run `install-windows-shortcut.ps1` to pin **Lume** with `assets/lume-icon.ico`. |
-| **macOS (13+)** | `Lume.app` (`dist/lume-v1.0.0-macos.zip`) | Run `python3 desktop/build_packages.py`, unzip `lume-v1.0.0-macos.zip`, and open **`Lume.app`** (uses `mpv`, `ffplay`, or built-in macOS CoreAudio `/usr/bin/afplay`). |
-| **Android (8.0+)** | `dist/Lume-v1.0.0-android.apk` | Build with `bash android/build_apk.sh` or install `Lume-v1.0.0-android.apk` (`research.nuclide.lume`, zero `INTERNET` permission, native `TextToSpeech` + Android `Share -> Lume` support). |
-| **iPhone / iOS (17+)** | `apple/Lume.xcodeproj` & `web/` PWA | Open `apple/Lume.xcodeproj` in Xcode 16+ (`AVSpeechSynthesizer` with background spoken audio), or open `web/index.html` in Safari and tap **Share -> Add to Home Screen**. |
+| Platform | Package / Entrypoint | How to Install & Run |
+|----------|----------------------|----------------------|
+| **Ubuntu / Debian** | [`lume_1.0.0_all.deb`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume_1.0.0_all.deb) | Run `sudo dpkg -i lume_1.0.0_all.deb` (or build from source via `bash desktop/linux/build-deb.sh`), then launch **Lume** from the Ubuntu app grid or run `lume-gui`. |
+| **Linux (Any Distro)** | `desktop/linux/install-desktop-shortcut.sh` | Run `pip install -e . && bash desktop/linux/install-desktop-shortcut.sh` to install `lume`, `lume-gui`, `Lume.desktop`, and Hicolor GEM icons (`16x16` to `512x512` + SVG). |
+| **Windows 10 / 11** | [`lume-v1.0.0-windows-x64.zip`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-windows-x64.zip) | Double-click `Launch Lume.bat` (launches `lume_gui.py` via `pythonw` or falls back automatically to zero-Python `LumeDesktop.ps1`); run `install-windows-shortcut.ps1` to pin **Lume** with `assets/lume-icon.ico`. |
+| **macOS (13+)** | [`lume-v1.0.0-macos.zip`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-macos.zip) | Unzip and open **`Lume.app`** (streams through `mpv`, `ffplay`, or built-in macOS CoreAudio `/usr/bin/afplay`). |
+| **Android (8.0+)** | [`Lume-v1.0.0-android.apk`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/Lume-v1.0.0-android.apk) | Install `Lume-v1.0.0-android.apk` (`research.nuclide.lume`, zero `INTERNET` permission, native `TextToSpeech` bridge, EPUB/TXT picker, and Android `Share -> Lume` support) or build via `bash android/build_apk.sh`. |
+| **iPhone / iOS (17+)** | [`lume-v1.0.0-ios-xcode.zip`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v1.0.0/lume-v1.0.0-ios-xcode.zip) | Open `apple/Lume.xcodeproj` in Xcode 16+ (`AVSpeechSynthesizer` with background spoken audio), or open `web/index.html` in Safari and tap **Share -> Add to Home Screen**. |
 
-Build all six release packages and `dist/SHA256SUMS.txt` in one command:
+Build all six release packages and `dist/SHA256SUMS.txt` reproducibly from source:
 
 ```bash
 python3 desktop/build_packages.py
@@ -41,14 +82,14 @@ python3 desktop/build_packages.py
 
 ```bash
 lume-gui
-# Open a book or start directly on the docked Studio & EQ tab:
+# Pre-load a book or open directly onto the Studio & EQ tab:
 lume-gui --book /path/to/book.epub --studio
 ```
 
 - **Reader Tab:**
   - Press **`▶ Play`** (`Ctrl+Enter` / `Cmd+Enter`) to begin speaking in `< 0.4s`; highlight any passage first to read only that selection.
   - Press **`■ Stop`** (`Esc`) to cut audio immediately (`< 10 ms`) without advancing chapters.
-  - Follow the **live highlighted sentence** and slim progress bar as Lume reads through TXT, PDF, EPUB, or Markdown chapter directories.
+  - Follow the **live highlighted sentence** and slim progress bar across TXT, PDF, EPUB, or Markdown chapter directories.
 - **Studio & EQ Tab:**
   - Drag nodes directly on the **5-Band Parametric Equalizer Curve** or adjust the vertical dB faders.
   - Search voices, filter female profiles, set your personal default voice, tune **Pitch**, **Pace**, and **Volume**, and A/B test **Preview Tuned** against **Compare Raw** on the exact same sentence.
@@ -127,10 +168,30 @@ lume -v helen --set-default
 
 ---
 
+## Repository Layout
+
+```text
+Lume/
+├── lume.py                 # Low-latency CLI reader with 3-chunk async lookahead prefetch
+├── lume_gui.py             # Clean 2-mode Desktop GUI (Reader + docked 5-Band Equalizer Studio)
+├── audio_fx.py             # 5-band parametric EQ, 10 FX presets, sentence chunker, OS audio backends
+├── tts.py                  # Neural TTS + Zoe x Natasha 44.1 kHz 3D binaural DSP fusion wrapper
+├── lume_header.py          # Faceted Lume GEM truecolor terminal banner renderer
+├── voice_profiles.json     # 24 calibrated voice profiles, EQ curves, and studio FX filtergraphs
+├── assets/                 # Lume GEM SVG, multi-size PNGs (16..512), Windows .ico, and screenshots/
+├── desktop/                # Linux XDG, Ubuntu .deb, Windows .bat/.ps1, macOS Lume.app, build_packages.py
+├── android/                # Native Android APK source (TextToSpeech bridge, zero INTERNET permission)
+├── apple/                  # Xcode iOS/macOS project (AVSpeechSynthesizer) + Swift 6 LumeCore package
+├── web/                    # Zero-CDN offline PWA (Web Speech + WebAudio 5-band BiquadFilterNode EQ)
+└── extension/              # Manifest V3 Chromium read-aloud browser extension
+```
+
+---
+
 ## Verification & Tests
 
 ```bash
-# Python unit, DSP, low-latency chunker, packaging, and hygiene suite
+# Python unit, DSP, low-latency chunker, packaging, screenshot, and hygiene suite
 python3 -m unittest discover -s . -p "test_*.py" -v
 
 # Swift 6 iOS / macOS LumeCore unit suite

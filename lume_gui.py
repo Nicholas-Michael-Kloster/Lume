@@ -229,17 +229,17 @@ class LibraryWindow(tk.Toplevel):
         tk.Button(
             bot, text="Open Selected", command=self._open_selected,
             bg=ACCENT, fg="#ffffff", activebackground=ACCENT_HOV, activeforeground="#ffffff",
-            relief="flat", font=FONT_BOLD, padx=14, pady=6, cursor="hand2",
+            relief="flat", font=FONT_BOLD, padx=14, pady=6, cursor="hand2", highlightthickness=0, bd=0,
         ).pack(side="left", padx=(0, 8))
         tk.Button(
             bot, text="Browse File...", command=self._browse_file,
             bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT, padx=12, pady=6, cursor="hand2",
+            relief="flat", font=FONT, padx=12, pady=6, cursor="hand2", highlightthickness=0, bd=0,
         ).pack(side="left", padx=(0, 8))
         tk.Button(
             bot, text="Browse Folder...", command=self._browse_dir,
             bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT, padx=12, pady=6, cursor="hand2",
+            relief="flat", font=FONT, padx=12, pady=6, cursor="hand2", highlightthickness=0, bd=0,
         ).pack(side="left")
 
     @staticmethod
@@ -598,7 +598,7 @@ class EQCurveCanvas(tk.Canvas):
 
     def __init__(self, parent, bands: list[dict[str, Any]], eq: dict[str, float], on_band_change):
         super().__init__(
-            parent, height=144, bg=BG_PLOT, highlightthickness=1,
+            parent, height=122, bg=BG_PLOT, highlightthickness=1,
             highlightbackground=BORDER, cursor="hand2",
         )
         self._bands = bands
@@ -782,146 +782,9 @@ class StudioPanel(tk.Frame):
         self._preview_worker.stop()
 
     def _build_ui(self) -> None:
-        # 1. Voice Browser & Fine-Tune Toggle Card
-        top_card = tk.Frame(self, bg=BG_CARD, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
-        top_card.pack(fill="x", padx=18, pady=(6, 8))
-
-        row1 = tk.Frame(top_card, bg=BG_CARD)
-        row1.pack(fill="x")
-        tk.Label(row1, text="Voice", bg=BG_CARD, fg=FG_MUTED, font=FONT_BOLD).pack(side="left", padx=(0, 8))
-        self._studio_voice_var = tk.StringVar()
-        self._studio_voice_box = ttk.Combobox(
-            row1, textvariable=self._studio_voice_var, state="readonly", width=30,
-        )
-        self._studio_voice_box.pack(side="left", padx=(0, 8))
-        self._studio_voice_box.bind("<<ComboboxSelected>>", self._on_voice_picked)
-
-        tk.Button(
-            row1, text="Set Default", command=self._set_as_default_voice,
-            bg=BG_INPUT, fg=FG, activebackground=ACCENT, activeforeground="#ffffff",
-            relief="flat", font=FONT_SM, padx=10, pady=4, cursor="hand2",
-        ).pack(side="left", padx=(0, 12))
-
-        tk.Label(row1, text="Search:", bg=BG_CARD, fg=FG_MUTED, font=FONT_SM).pack(side="left")
-        self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *_: self._on_filter_change())
-        tk.Entry(
-            row1, textvariable=self.search_var, bg=BG_INPUT, fg=FG, insertbackground=FG,
-            relief="flat", font=FONT_SM, width=16,
-        ).pack(side="left", padx=(6, 10), ipady=3)
-
-        self.female_only_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            row1, text="Female only", variable=self.female_only_var,
-            command=self._on_filter_change, bg=BG_CARD, fg=FG_MUTED, selectcolor=BG_INPUT,
-            activebackground=BG_CARD, activeforeground=FG, font=FONT_SM, cursor="hand2",
-        ).pack(side="left")
-
-        self._enabled_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(
-            row1, text="Enable EQ & FX", variable=self._enabled_var,
-            command=self._emit_change, bg=BG_CARD, fg=FG, selectcolor=BG_INPUT,
-            activebackground=BG_CARD, activeforeground=FG, font=FONT_BOLD, cursor="hand2",
-        ).pack(side="right")
-
-        self._tagline_lbl = tk.Label(top_card, text="", bg=BG_CARD, fg=FG_MUTED, font=FONT_SM, anchor="w")
-        self._tagline_lbl.pack(fill="x", pady=(6, 0))
-
-        # 2. 5-Band Graphic Equalizer Card
-        eq_card = tk.Frame(self, bg=BG_CARD, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
-        eq_card.pack(fill="x", padx=18, pady=(0, 8))
-
-        eq_hdr = tk.Frame(eq_card, bg=BG_CARD)
-        eq_hdr.pack(fill="x", pady=(0, 6))
-        tk.Label(
-            eq_hdr, text="5-Band Parametric Equalizer (drag curve nodes or vertical faders)",
-            bg=BG_CARD, fg=FG, font=FONT_BOLD,
-        ).pack(side="left")
-        tk.Button(
-            eq_hdr, text="Flat 0 dB", command=self._set_flat,
-            bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT_SM, padx=10, pady=2, cursor="hand2",
-        ).pack(side="right")
-
-        self._bands = self._store.eq_bands
-        self._curve_canvas = EQCurveCanvas(eq_card, self._bands, dict(audio_fx.DEFAULT_EQ), self._on_canvas_band)
-        self._curve_canvas.pack(fill="x", pady=(0, 8))
-
-        sliders_row = tk.Frame(eq_card, bg=BG_CARD)
-        sliders_row.pack(fill="x")
-        self._eq_vars: dict[str, tk.DoubleVar] = {}
-        self._eq_val_lbls: dict[str, tk.Label] = {}
-
-        for band in self._bands:
-            key = band["key"]
-            col = tk.Frame(sliders_row, bg=BG_CARD)
-            col.pack(side="left", fill="x", expand=True)
-            tk.Label(col, text=band["label"], bg=BG_CARD, fg=FG, font=FONT_SM).pack()
-            var = tk.DoubleVar(value=0.0)
-            sc = tk.Scale(
-                col, from_=12.0, to=-12.0, resolution=0.5, orient="vertical",
-                length=88, variable=var, showvalue=False, bg=BG_CARD, fg=FG,
-                troughcolor=BG_PLOT, activebackground=ACCENT, highlightthickness=0, bd=0,
-                command=lambda v, k=key: self._on_slider_band(k, float(v)),
-            )
-            sc.pack(pady=2)
-            val_lbl = tk.Label(col, text="+0.0 dB", bg=BG_CARD, fg=ACCENT, font=MONO)
-            val_lbl.pack()
-            self._eq_vars[key] = var
-            self._eq_val_lbls[key] = val_lbl
-
-        # 3. Two-Column Prosody & Presets Row
-        mid = tk.Frame(self, bg=BG)
-        mid.pack(fill="x", padx=18, pady=(0, 8))
-
-        pros_card = tk.Frame(mid, bg=BG_CARD, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
-        pros_card.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        tk.Label(pros_card, text="Prosody", bg=BG_CARD, fg=FG, font=FONT_BOLD).pack(anchor="w", pady=(0, 4))
-
-        self._pitch_var = tk.IntVar(value=0)
-        self._rate_var = tk.IntVar(value=0)
-        self._vol_var = tk.IntVar(value=0)
-        self._pitch_lbl = self._add_hslider(pros_card, "Pitch", self._pitch_var, -30, 30, "Hz")
-        self._rate_lbl = self._add_hslider(pros_card, "Pace", self._rate_var, -30, 40, "%")
-        self._vol_lbl = self._add_hslider(pros_card, "Volume", self._vol_var, -25, 25, "%")
-
-        fx_card = tk.Frame(mid, bg=BG_CARD, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
-        fx_card.pack(side="left", fill="both", expand=True, padx=(6, 0))
-        fx_top = tk.Frame(fx_card, bg=BG_CARD)
-        fx_top.pack(fill="x", pady=(0, 6))
-        tk.Label(fx_top, text="Curves & Studio FX", bg=BG_CARD, fg=FG, font=FONT_BOLD).pack(side="left")
-        tk.Button(
-            fx_top, text="Surprise Me", command=self._surprise_me,
-            bg=PURPLE, fg="#111322", activebackground="#d8b4fe", activeforeground="#111322",
-            relief="flat", font=FONT_SM, padx=10, pady=2, cursor="hand2",
-        ).pack(side="right")
-
-        r1 = tk.Frame(fx_card, bg=BG_CARD)
-        r1.pack(fill="x", pady=3)
-        tk.Label(r1, text="EQ Curve", bg=BG_CARD, fg=FG_MUTED, width=9, anchor="w", font=FONT_SM).pack(side="left")
-        self._eq_curve_var = tk.StringVar()
-        self._eq_curve_box = ttk.Combobox(r1, textvariable=self._eq_curve_var, state="readonly", width=22)
-        self._eq_curve_box.pack(side="left", fill="x", expand=True)
-        self._eq_curve_box.bind("<<ComboboxSelected>>", self._on_curve_selected)
-
-        r2 = tk.Frame(fx_card, bg=BG_CARD)
-        r2.pack(fill="x", pady=3)
-        tk.Label(r2, text="Effect", bg=BG_CARD, fg=FG_MUTED, width=9, anchor="w", font=FONT_SM).pack(side="left")
-        self._effect_var = tk.StringVar()
-        self._effect_box = ttk.Combobox(r2, textvariable=self._effect_var, state="readonly", width=22)
-        self._effect_box.pack(side="left", fill="x", expand=True)
-        self._effect_box.bind("<<ComboboxSelected>>", self._on_effect_selected)
-
-        self._fx_desc_lbl = tk.Label(
-            fx_card, text="", bg=BG_CARD, fg=FG_MUTED, font=FONT_SM,
-            wraplength=340, justify="left", anchor="w",
-        )
-        self._fx_desc_lbl.pack(fill="x", pady=(6, 0))
-        self._refresh_preset_boxes()
-
-        # 4. Audition & Profile Persistence Action Bar
+        # Pack bottom Audition & Profile Persistence Action Bar first so it is never clipped
         bot = tk.Frame(self, bg=BG)
-        bot.pack(fill="x", padx=18, pady=(2, 10))
+        bot.pack(side="bottom", fill="x", padx=18, pady=(4, 12))
 
         self._mk_btn(bot, "Preview Tuned", self._preview_tuned, ACCENT, bold=True)
         self._mk_btn(bot, "Compare Raw", self._preview_raw, BG_INPUT)
@@ -938,12 +801,152 @@ class StudioPanel(tk.Frame):
         self._preview_status = tk.Label(bot, text="Ready", bg=BG, fg=FG_MUTED, font=FONT_SM, anchor="e")
         self._preview_status.pack(side="right", fill="x", expand=True)
 
+        # 1. Voice Browser & Fine-Tune Toggle Card
+        top_card = tk.Frame(self, bg=BG_CARD, padx=14, pady=8, highlightthickness=1, highlightbackground=BORDER)
+        top_card.pack(fill="x", padx=18, pady=(4, 6))
+
+        row1 = tk.Frame(top_card, bg=BG_CARD)
+        row1.pack(fill="x")
+        tk.Label(row1, text="Voice", bg=BG_CARD, fg=FG_MUTED, font=FONT_BOLD).pack(side="left", padx=(0, 8))
+        self._studio_voice_var = tk.StringVar()
+        self._studio_voice_box = ttk.Combobox(
+            row1, textvariable=self._studio_voice_var, state="readonly", width=28,
+        )
+        self._studio_voice_box.pack(side="left", padx=(0, 8))
+        self._studio_voice_box.bind("<<ComboboxSelected>>", self._on_voice_picked)
+
+        tk.Button(
+            row1, text="Set Default", command=self._set_as_default_voice,
+            bg=BG_INPUT, fg=FG, activebackground=ACCENT, activeforeground="#ffffff",
+            relief="flat", font=FONT_SM, padx=10, pady=4, cursor="hand2", highlightthickness=0, bd=0,
+        ).pack(side="left", padx=(0, 12))
+
+        tk.Label(row1, text="Search:", bg=BG_CARD, fg=FG_MUTED, font=FONT_SM).pack(side="left")
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_: self._on_filter_change())
+        tk.Entry(
+            row1, textvariable=self.search_var, bg=BG_INPUT, fg=FG, insertbackground=FG,
+            relief="flat", font=FONT_SM, width=16, highlightthickness=1, highlightbackground=BORDER,
+        ).pack(side="left", padx=(6, 10), ipady=3)
+
+        self.female_only_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            row1, text="Female only", variable=self.female_only_var,
+            command=self._on_filter_change, bg=BG_CARD, fg=FG_MUTED, selectcolor=BG_INPUT,
+            activebackground=BG_CARD, activeforeground=FG, font=FONT_SM, cursor="hand2",
+            highlightthickness=0, bd=0,
+        ).pack(side="left")
+
+        self._enabled_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            row1, text="Enable EQ & FX", variable=self._enabled_var,
+            command=self._emit_change, bg=BG_CARD, fg=FG, selectcolor=BG_INPUT,
+            activebackground=BG_CARD, activeforeground=FG, font=FONT_BOLD, cursor="hand2",
+            highlightthickness=0, bd=0,
+        ).pack(side="right")
+
+        self._tagline_lbl = tk.Label(top_card, text="", bg=BG_CARD, fg=FG_MUTED, font=FONT_SM, anchor="w")
+        self._tagline_lbl.pack(fill="x", pady=(4, 0))
+
+        # 2. 5-Band Graphic Equalizer Card
+        eq_card = tk.Frame(self, bg=BG_CARD, padx=14, pady=8, highlightthickness=1, highlightbackground=BORDER)
+        eq_card.pack(fill="x", padx=18, pady=(0, 6))
+
+        eq_hdr = tk.Frame(eq_card, bg=BG_CARD)
+        eq_hdr.pack(fill="x", pady=(0, 4))
+        tk.Label(
+            eq_hdr, text="5-Band Parametric Equalizer (drag curve nodes or vertical faders)",
+            bg=BG_CARD, fg=FG, font=FONT_BOLD,
+        ).pack(side="left")
+        tk.Button(
+            eq_hdr, text="Flat 0 dB", command=self._set_flat,
+            bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=FG,
+            relief="flat", font=FONT_SM, padx=10, pady=2, cursor="hand2", highlightthickness=0, bd=0,
+        ).pack(side="right")
+
+        self._bands = self._store.eq_bands
+        self._curve_canvas = EQCurveCanvas(eq_card, self._bands, dict(audio_fx.DEFAULT_EQ), self._on_canvas_band)
+        self._curve_canvas.pack(fill="x", pady=(0, 6))
+
+        sliders_row = tk.Frame(eq_card, bg=BG_CARD)
+        sliders_row.pack(fill="x")
+        self._eq_vars: dict[str, tk.DoubleVar] = {}
+        self._eq_val_lbls: dict[str, tk.Label] = {}
+
+        for band in self._bands:
+            key = band["key"]
+            col = tk.Frame(sliders_row, bg=BG_CARD)
+            col.pack(side="left", fill="x", expand=True)
+            tk.Label(col, text=band["label"], bg=BG_CARD, fg=FG, font=FONT_SM).pack()
+            var = tk.DoubleVar(value=0.0)
+            sc = tk.Scale(
+                col, from_=12.0, to=-12.0, resolution=0.5, orient="vertical",
+                length=68, variable=var, showvalue=False, bg=BG_CARD, fg=FG,
+                troughcolor=BG_PLOT, activebackground=ACCENT, highlightthickness=0, bd=0,
+                command=lambda v, k=key: self._on_slider_band(k, float(v)),
+            )
+            sc.pack(pady=1)
+            val_lbl = tk.Label(col, text="+0.0 dB", bg=BG_CARD, fg=ACCENT, font=MONO)
+            val_lbl.pack()
+            self._eq_vars[key] = var
+            self._eq_val_lbls[key] = val_lbl
+
+        # 3. Two-Column Prosody & Presets Row
+        mid = tk.Frame(self, bg=BG)
+        mid.pack(fill="x", padx=18, pady=(0, 4))
+
+        pros_card = tk.Frame(mid, bg=BG_CARD, padx=14, pady=8, highlightthickness=1, highlightbackground=BORDER)
+        pros_card.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        tk.Label(pros_card, text="Prosody", bg=BG_CARD, fg=FG, font=FONT_BOLD).pack(anchor="w", pady=(0, 2))
+
+        self._pitch_var = tk.IntVar(value=0)
+        self._rate_var = tk.IntVar(value=0)
+        self._vol_var = tk.IntVar(value=0)
+        self._pitch_lbl = self._add_hslider(pros_card, "Pitch", self._pitch_var, -30, 30, "Hz")
+        self._rate_lbl = self._add_hslider(pros_card, "Pace", self._rate_var, -30, 40, "%")
+        self._vol_lbl = self._add_hslider(pros_card, "Volume", self._vol_var, -25, 25, "%")
+
+        fx_card = tk.Frame(mid, bg=BG_CARD, padx=14, pady=8, highlightthickness=1, highlightbackground=BORDER)
+        fx_card.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        fx_top = tk.Frame(fx_card, bg=BG_CARD)
+        fx_top.pack(fill="x", pady=(0, 4))
+        tk.Label(fx_top, text="Curves & Studio FX", bg=BG_CARD, fg=FG, font=FONT_BOLD).pack(side="left")
+        tk.Button(
+            fx_top, text="Surprise Me", command=self._surprise_me,
+            bg=PURPLE, fg="#111322", activebackground="#d8b4fe", activeforeground="#111322",
+            relief="flat", font=FONT_SM, padx=10, pady=2, cursor="hand2", highlightthickness=0, bd=0,
+        ).pack(side="right")
+
+        r1 = tk.Frame(fx_card, bg=BG_CARD)
+        r1.pack(fill="x", pady=2)
+        tk.Label(r1, text="EQ Curve", bg=BG_CARD, fg=FG_MUTED, width=9, anchor="w", font=FONT_SM).pack(side="left")
+        self._eq_curve_var = tk.StringVar()
+        self._eq_curve_box = ttk.Combobox(r1, textvariable=self._eq_curve_var, state="readonly", width=22)
+        self._eq_curve_box.pack(side="left", fill="x", expand=True)
+        self._eq_curve_box.bind("<<ComboboxSelected>>", self._on_curve_selected)
+
+        r2 = tk.Frame(fx_card, bg=BG_CARD)
+        r2.pack(fill="x", pady=2)
+        tk.Label(r2, text="Effect", bg=BG_CARD, fg=FG_MUTED, width=9, anchor="w", font=FONT_SM).pack(side="left")
+        self._effect_var = tk.StringVar()
+        self._effect_box = ttk.Combobox(r2, textvariable=self._effect_var, state="readonly", width=22)
+        self._effect_box.pack(side="left", fill="x", expand=True)
+        self._effect_box.bind("<<ComboboxSelected>>", self._on_effect_selected)
+
+        self._fx_desc_lbl = tk.Label(
+            fx_card, text="", bg=BG_CARD, fg=FG_MUTED, font=FONT_SM,
+            wraplength=340, justify="left", anchor="w",
+        )
+        self._fx_desc_lbl.pack(fill="x", pady=(4, 0))
+        self._refresh_preset_boxes()
+
     @staticmethod
     def _mk_btn(parent, text: str, cmd, bg: str, *, bold: bool = False) -> tk.Button:
         b = tk.Button(
             parent, text=text, command=cmd, bg=bg, fg="#ffffff" if bold else FG,
             activebackground=ACCENT if bold else BG_HOVER, activeforeground="#ffffff",
-            relief="flat", font=FONT_BOLD if bold else FONT_SM, padx=10, pady=6, cursor="hand2",
+            relief="flat", font=FONT_BOLD if bold else FONT_SM, padx=10, pady=6,
+            cursor="hand2", highlightthickness=0, bd=0,
         )
         b.pack(side="left", padx=(0, 6))
         return b
@@ -1292,8 +1295,8 @@ class LumeApp(tk.Tk):
         super().__init__(className="Lume")
         self.title("Lume")
         self._apply_window_icon()
-        self.geometry("900x660")
-        self.minsize(680, 520)
+        self.geometry("1000x720")
+        self.minsize(860, 660)
         self.configure(bg=BG)
         self._configure_style()
         self.protocol("WM_DELETE_WINDOW", self._on_app_close)
@@ -1396,14 +1399,14 @@ class LumeApp(tk.Tk):
         self._tab_reader_btn = tk.Button(
             nav_pills, text="Reader", command=lambda: self._switch_mode("reader"),
             bg=ACCENT, fg="#ffffff", activebackground=ACCENT_HOV, activeforeground="#ffffff",
-            relief="flat", font=FONT_BOLD, padx=14, pady=5, cursor="hand2", bd=0,
+            relief="flat", font=FONT_BOLD, padx=14, pady=5, cursor="hand2", highlightthickness=0, bd=0,
         )
         self._tab_reader_btn.pack(side="left", padx=(0, 2))
 
         self._tab_studio_btn = tk.Button(
             nav_pills, text="Studio & EQ", command=lambda: self._switch_mode("studio"),
             bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT_BOLD, padx=14, pady=5, cursor="hand2", bd=0,
+            relief="flat", font=FONT_BOLD, padx=14, pady=5, cursor="hand2", highlightthickness=0, bd=0,
         )
         self._tab_studio_btn.pack(side="left")
 
@@ -1426,61 +1429,60 @@ class LumeApp(tk.Tk):
         self._reader_view = tk.Frame(self._body, bg=BG)
         self._reader_view.pack(fill="both", expand=True)
 
-        # Single Clean Transport & Voice Bar
+        # Single Clean Transport & Voice Bar (pack right actions first so they never clip)
         bar = tk.Frame(self._reader_view, bg=BG)
         bar.pack(fill="x", padx=18, pady=(12, 8))
+
+        tk.Button(
+            bar, text="Clear", command=self._clear_text,
+            bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=FG,
+            relief="flat", font=FONT_SM, padx=10, pady=7, cursor="hand2", highlightthickness=0, bd=0,
+        ).pack(side="right")
+        tk.Button(
+            bar, text="Paste", command=self._paste_clipboard,
+            bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
+            relief="flat", font=FONT_SM, padx=10, pady=7, cursor="hand2", highlightthickness=0, bd=0,
+        ).pack(side="right", padx=(0, 6))
+        tk.Button(
+            bar, text="Open Book", command=self._open_book,
+            bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
+            relief="flat", font=FONT_BOLD, padx=12, pady=7, cursor="hand2", highlightthickness=0, bd=0,
+        ).pack(side="right", padx=(0, 10))
 
         self._play_btn = tk.Button(
             bar, text="▶  Play", command=self._toggle_play,
             bg=ACCENT, fg="#ffffff", activebackground=ACCENT_HOV, activeforeground="#ffffff",
-            relief="flat", font=FONT_BOLD, padx=18, pady=7, cursor="hand2",
+            relief="flat", font=FONT_BOLD, padx=16, pady=7, cursor="hand2", highlightthickness=0, bd=0,
         )
         self._play_btn.pack(side="left", padx=(0, 6))
 
         self._stop_btn = tk.Button(
             bar, text="■  Stop", command=self._stop,
             bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT, padx=12, pady=7, cursor="hand2",
+            relief="flat", font=FONT, padx=12, pady=7, cursor="hand2", highlightthickness=0, bd=0,
         )
-        self._stop_btn.pack(side="left", padx=(0, 14))
+        self._stop_btn.pack(side="left", padx=(0, 12))
 
         tk.Label(bar, text="Voice", bg=BG, fg=FG_MUTED, font=FONT_SM).pack(side="left")
         self._voice_var = tk.StringVar(value="Loading...")
-        self._voice_box = ttk.Combobox(bar, textvariable=self._voice_var, state="readonly", width=25)
-        self._voice_box.pack(side="left", padx=(6, 12))
+        self._voice_box = ttk.Combobox(bar, textvariable=self._voice_var, state="readonly", width=22)
+        self._voice_box.pack(side="left", padx=(6, 10))
         self._voice_box.bind("<<ComboboxSelected>>", self._on_voice_selected)
 
         tk.Label(bar, text="Speed", bg=BG, fg=FG_MUTED, font=FONT_SM).pack(side="left")
         self._rate_var = tk.StringVar(value="+0%")
         rate_box = ttk.Combobox(
-            bar, textvariable=self._rate_var, state="readonly", width=6,
+            bar, textvariable=self._rate_var, state="readonly", width=5,
             values=["-25%", "-15%", "+0%", "+15%", "+25%", "+50%", "+75%"],
         )
-        rate_box.pack(side="left", padx=(6, 12))
+        rate_box.pack(side="left", padx=(6, 10))
 
         tk.Label(bar, text="FX", bg=BG, fg=FG_MUTED, font=FONT_SM).pack(side="left")
         self._effect_var = tk.StringVar()
-        self._effect_box = ttk.Combobox(bar, textvariable=self._effect_var, state="readonly", width=16)
-        self._effect_box.pack(side="left", padx=(6, 10))
+        self._effect_box = ttk.Combobox(bar, textvariable=self._effect_var, state="readonly", width=15)
+        self._effect_box.pack(side="left", padx=(6, 6))
         self._effect_box.bind("<<ComboboxSelected>>", self._on_quick_effect_selected)
         self._refresh_effect_dropdown()
-
-        # Right-side clean utility buttons
-        tk.Button(
-            bar, text="Clear", command=self._clear_text,
-            bg=BG_INPUT, fg=FG_MUTED, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT_SM, padx=10, pady=7, cursor="hand2",
-        ).pack(side="right")
-        tk.Button(
-            bar, text="Paste", command=self._paste_clipboard,
-            bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT_SM, padx=10, pady=7, cursor="hand2",
-        ).pack(side="right", padx=(0, 6))
-        tk.Button(
-            bar, text="Open Book", command=self._open_book,
-            bg=BG_INPUT, fg=FG, activebackground=BG_HOVER, activeforeground=FG,
-            relief="flat", font=FONT_BOLD, padx=12, pady=7, cursor="hand2",
-        ).pack(side="right", padx=(0, 6))
 
         # Contextual Book Navigation Bar (hidden unless a book is loaded)
         self._book_bar = tk.Frame(
@@ -1497,7 +1499,7 @@ class LumeApp(tk.Tk):
         self._prev_ch_btn = tk.Button(
             nav, text="◀", command=self._prev_chapter, bg=BG_INPUT, fg=FG,
             activebackground=ACCENT, activeforeground="#ffffff", relief="flat",
-            font=FONT_SM, padx=8, pady=2, cursor="hand2",
+            font=FONT_SM, padx=8, pady=2, cursor="hand2", highlightthickness=0, bd=0,
         )
         self._prev_ch_btn.pack(side="left", padx=(0, 4))
         self._chapter_var = tk.StringVar()
@@ -1507,7 +1509,7 @@ class LumeApp(tk.Tk):
         self._next_ch_btn = tk.Button(
             nav, text="▶", command=self._next_chapter, bg=BG_INPUT, fg=FG,
             activebackground=ACCENT, activeforeground="#ffffff", relief="flat",
-            font=FONT_SM, padx=8, pady=2, cursor="hand2",
+            font=FONT_SM, padx=8, pady=2, cursor="hand2", highlightthickness=0, bd=0,
         )
         self._next_ch_btn.pack(side="left")
 

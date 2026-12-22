@@ -58,6 +58,21 @@ class LumeSoftwareTests(unittest.TestCase):
         self.assertTrue(callable(lume.cli_main))
         self.assertTrue(callable(lume_gui.main))
 
+        shots_dir = REPO_ROOT / "assets" / "screenshots"
+        for shot_png in (
+            "lume-desktop-reader.png",
+            "lume-desktop-studio.png",
+            "lume-mobile-reader.png",
+            "lume-mobile-studio.png",
+            "lume-mobile-pair.png",
+        ):
+            w, h = _png_dimensions(shots_dir / shot_png)
+            self.assertGreaterEqual(w, 300)
+            self.assertGreaterEqual(h, 300)
+        showcase_jpg = shots_dir / "lume-showcase.jpg"
+        self.assertTrue(showcase_jpg.is_file())
+        self.assertEqual(showcase_jpg.read_bytes()[:2], b"\xff\xd8")
+
     def test_cross_platform_config_directories(self):
         with mock.patch.dict("os.environ", {}, clear=False):
             os_env = dict()
