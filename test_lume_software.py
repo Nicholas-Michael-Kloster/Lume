@@ -273,6 +273,27 @@ class LumeSoftwareTests(unittest.TestCase):
             for vid in ("kokoro:lume_velvet", "pocket:alba", "chatterbox:clara", "chatterbox:marcus", "qwen3:serena", "orpheus:tara"):
                 self.assertIn(vid, lst.stdout)
 
+    def test_freeze_prevention_cancellation_and_ram_guards(self):
+        import lume_local_tts
+
+        tts_hpp = (REPO_ROOT / "include" / "lume" / "tts.hpp").read_text(encoding="utf-8")
+        tts_cpp = (REPO_ROOT / "src" / "tts.cpp").read_text(encoding="utf-8")
+        engine_cpp = (REPO_ROOT / "src" / "audio_engine.cpp").read_text(encoding="utf-8")
+        local_py = (REPO_ROOT / "lume_local_tts.py").read_text(encoding="utf-8")
+
+        self.assertIn("cancel_active_tts", tts_hpp)
+        self.assertIn("::setpgid(0, 0)", tts_cpp)
+        self.assertIn("::kill(-pid, SIGKILL)", tts_cpp)
+        self.assertIn("maybe_spawn_warm_local_tts_daemon", tts_cpp)
+        self.assertGreaterEqual(engine_cpp.count("cancel_active_tts()"), 4)
+
+        self.assertGreater(lume_local_tts.get_available_ram_mb(), 0)
+        self.assertGreaterEqual(lume_local_tts.default_cpu_threads(), 1)
+        self.assertLessEqual(lume_local_tts.default_cpu_threads(), 4)
+        self.assertIn("serve_warm_loopback", local_py)
+        self.assertIn("torch.bfloat16", local_py)
+        self.assertIn("max_new_tokens", local_py)
+
     def test_ubuntu_deb_and_linux_packaging_scripts(self):
         install_sh = REPO_ROOT / "desktop" / "linux" / "install-desktop-shortcut.sh"
         deb_sh = REPO_ROOT / "desktop" / "linux" / "build-deb.sh"

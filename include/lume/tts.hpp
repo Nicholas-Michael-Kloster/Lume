@@ -32,6 +32,9 @@ struct ResolvedVoice {
 // (kokoro:, pocket:, chatterbox:, qwen3:, orpheus:)
 [[nodiscard]] bool is_open_weight_local_voice(std::string_view voice_id) noexcept;
 
+// Immediately interrupt any in-flight local TTS subprocess tree so Stop / voice switching never freezes UI
+void cancel_active_tts() noexcept;
+
 // Run lume_local_tts.py command (status, list-voices, download) directly from C++20 CLI
 int run_local_model_hub_command(const std::vector<std::string>& args);
 

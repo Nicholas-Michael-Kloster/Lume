@@ -362,6 +362,7 @@ void AudioEngine::play_text(
     size_t base_offset,
     size_t start_chunk_index) {
     uint64_t gen = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    cancel_active_tts();
     cv_producer_.notify_all();
     if (producer_thread_.joinable()) {
         producer_thread_.join();
@@ -395,6 +396,7 @@ void AudioEngine::play_text(
 
 void AudioEngine::play_buffer(StereoBuffer buffer, std::string label) {
     uint64_t gen = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    cancel_active_tts();
     cv_producer_.notify_all();
     if (producer_thread_.joinable()) {
         producer_thread_.join();
@@ -474,6 +476,7 @@ void AudioEngine::resume() noexcept {
 
 void AudioEngine::seek_chunk(size_t chunk_index) {
     uint64_t gen = generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    cancel_active_tts();
     cv_producer_.notify_all();
     if (producer_thread_.joinable()) {
         producer_thread_.join();
@@ -486,6 +489,7 @@ void AudioEngine::seek_chunk(size_t chunk_index) {
 
 void AudioEngine::stop() noexcept {
     generation_.fetch_add(1, std::memory_order_acq_rel);
+    cancel_active_tts();
     playing_.store(false, std::memory_order_release);
     paused_.store(false, std::memory_order_release);
     cv_producer_.notify_all();

@@ -15,18 +15,73 @@ All weights are stored outside git under ~/.local/share/lume/models (override vi
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
+import http.server
+import importlib.util
 import io
 import json
 import os
 import re
 import shutil
+import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import wave
 from pathlib import Path
 from typing import Any
+
+# Warm in-memory cache for lightweight fast engines (Kokoro-82M ~150 MB, Pocket TTS ~350 MB)
+_WARM_LOCK = threading.Lock()
+_WARM_KOKORO: Any = None
+_WARM_KOKORO_KEY: tuple[str, str] | None = None
+_WARM_POCKET: Any = None
+_WARM_POCKET_STATES: dict[str, Any] = {}
+
+
+def get_available_ram_mb() -> int:
+    """Return available system RAM in MiB on Linux (fallback 8192 MiB elsewhere)."""
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        try:
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemAvailable:"):
+                    kb = int(line.split()[1])
+                    return max(0, kb // 1024)
+        except Exception:
+            pass
+    return 8192
+
+
+def default_cpu_threads() -> int:
+    """Cap local TTS CPU threads so desktop X11/Wayland and audio remain responsive."""
+    env = os.environ.get("LUME_TTS_THREADS", "").strip()
+    if env.isdigit() and int(env) > 0:
+        return int(env)
+    cores = os.cpu_count() or 4
+    return max(1, min(4, cores // 2 if cores >= 4 else cores))
+
+
+def _has_inprocess_module(module_name: str) -> bool:
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except Exception:
+        return False
+
+
+def _ort_session_options(threads: int | None = None):
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    t = threads or default_cpu_threads()
+    opts.intra_op_num_threads = t
+    opts.inter_op_num_threads = 1
+    opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    return opts
 
 # ---------------------------------------------------------------------------
 # Paths & Runtime Discovery
@@ -742,8 +797,89 @@ def _kokoro_lang_for_voice(voice_spec: str) -> str:
     return "en-us"
 
 
-def _synthesize_kokoro_direct(text: str, spec: str, rate_pct: float, volume_pct: float) -> bytes:
+def _load_kokoro_model(onnx_p: Path, voices_p: Path, reuse_cache: bool = False):
+    global _WARM_KOKORO, _WARM_KOKORO_KEY
+    key = (str(onnx_p), str(voices_p))
+    if reuse_cache and _WARM_KOKORO is not None and _WARM_KOKORO_KEY == key:
+        return _WARM_KOKORO
+    import onnxruntime as ort
+    from kokoro_onnx import Kokoro
+
+    sess = ort.InferenceSession(
+        str(onnx_p),
+        sess_options=_ort_session_options(),
+        providers=["CPUExecutionProvider"],
+    )
+    model = Kokoro.from_session(sess, str(voices_p))
+    if reuse_cache:
+        _WARM_KOKORO = model
+        _WARM_KOKORO_KEY = key
+    return model
+
+
+def _synthesize_kokoro_inprocess(
+    text: str,
+    spec: str,
+    rate_pct: float,
+    volume_pct: float,
+    *,
+    reuse_cache: bool = False,
+) -> bytes:
+    import numpy as np
+
+    onnx_p, voices_p, extra_dir = resolve_kokoro_paths()
+    if not onnx_p or not voices_p:
+        raise RuntimeError("Kokoro-82M weights not found. Run: lume --download-models kokoro")
+
+    recipe = KOKORO_SIGNATURE_BLENDS[spec]["recipe"] if spec in KOKORO_SIGNATURE_BLENDS else spec
+    lang = _kokoro_lang_for_voice(spec)
+    speed = max(0.5, min(2.0, 1.0 + rate_pct / 100.0))
+
+    kokoro = _load_kokoro_model(onnx_p, voices_p, reuse_cache=reuse_cache)
+
+    def load_style(name: str):
+        if name in kokoro.voices:
+            return np.asarray(kokoro.voices[name], dtype=np.float32)
+        npy = extra_dir / f"{name}.npy"
+        if npy.is_file():
+            return np.load(str(npy)).astype(np.float32)
+        raise ValueError(f"Unknown Kokoro voice: {name}")
+
+    if "," in recipe or ":" in recipe:
+        acc = None
+        wsum = 0.0
+        for part in recipe.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if ":" in part:
+                vname, wraw = part.split(":", 1)
+                w = float(wraw)
+            else:
+                vname, w = part, 1.0
+            vec = load_style(vname.strip())
+            acc = vec * w if acc is None else (acc + vec * w)
+            wsum += w
+        voice_arg = (acc / max(wsum, 1e-6)).astype(np.float32)
+    else:
+        voice_arg = load_style(recipe)
+
+    samples, sr = kokoro.create(text, voice=voice_arg, speed=float(speed), lang=lang)
+    return encode_stereo_44k_wav(samples, int(sr), volume_pct=volume_pct)
+
+
+def _synthesize_kokoro_direct(
+    text: str,
+    spec: str,
+    rate_pct: float,
+    volume_pct: float,
+    *,
+    reuse_cache: bool = False,
+) -> bytes:
     """Synthesize via Kokoro-82M ONNX with optional [510,1,256] voice blending."""
+    if _has_inprocess_module("kokoro_onnx") and _has_inprocess_module("onnxruntime"):
+        return _synthesize_kokoro_inprocess(text, spec, rate_pct, volume_pct, reuse_cache=reuse_cache)
+
     onnx_p, voices_p, extra_dir = resolve_kokoro_paths()
     if not onnx_p or not voices_p:
         raise RuntimeError("Kokoro-82M weights not found. Run: lume --download-models kokoro")
@@ -752,96 +888,38 @@ def _synthesize_kokoro_direct(text: str, spec: str, rate_pct: float, volume_pct:
     if not py_bin:
         raise RuntimeError("kokoro_onnx package not found in Python runtime.")
 
-    # Expand signature blend aliases (e.g. lume_velvet -> af_heart:55,bf_lily:45)
-    recipe = KOKORO_SIGNATURE_BLENDS[spec]["recipe"] if spec in KOKORO_SIGNATURE_BLENDS else spec
-    lang = _kokoro_lang_for_voice(spec)
-    speed = max(0.5, min(2.0, 1.0 + rate_pct / 100.0))
-
-    worker = r"""
-import io, json, sys, wave
-from pathlib import Path
-import numpy as np
-from kokoro_onnx import Kokoro
-
-cfg = json.loads(sys.stdin.read())
-kokoro = Kokoro(cfg["onnx"], cfg["voices"])
-extra_dir = Path(cfg["extra_dir"])
-
-def load_style(name):
-    if name in kokoro.voices:
-        return np.asarray(kokoro.voices[name], dtype=np.float32)
-    npy = extra_dir / f"{name}.npy"
-    if npy.is_file():
-        return np.load(str(npy)).astype(np.float32)
-    raise ValueError(f"Unknown Kokoro voice: {name}")
-
-recipe = cfg["recipe"]
-if "," in recipe or ":" in recipe:
-    acc = None
-    wsum = 0.0
-    for part in recipe.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        if ":" in part:
-            vname, wraw = part.split(":", 1)
-            w = float(wraw)
-        else:
-            vname, w = part, 1.0
-        vec = load_style(vname.strip())
-        acc = vec * w if acc is None else (acc + vec * w)
-        wsum += w
-    voice_arg = (acc / max(wsum, 1e-6)).astype(np.float32)
-else:
-    voice_arg = load_style(recipe)
-
-samples, sr = kokoro.create(cfg["text"], voice=voice_arg, speed=float(cfg["speed"]), lang=cfg["lang"])
-samples = np.asarray(samples, dtype=np.float32).reshape(-1)
-target_sr = 44100
-if sr != target_sr and samples.size > 0:
-    out_len = max(1, int(round(samples.size * target_sr / sr)))
-    x_old = np.linspace(0.0, 1.0, samples.size, endpoint=False)
-    x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
-    samples = np.interp(x_new, x_old, samples).astype(np.float32)
-gain = max(0.25, min(1.75, 1.0 + float(cfg["volume_pct"]) / 100.0))
-samples = samples * gain
-peak = float(np.max(np.abs(samples))) if samples.size else 0.0
-if peak > 0.94:
-    samples = samples * (0.94 / peak)
-stereo = np.stack([samples, samples], axis=-1)
-pcm = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype(np.int16)
-buf = io.BytesIO()
-with wave.open(buf, "wb") as wf:
-    wf.setnchannels(2)
-    wf.setsampwidth(2)
-    wf.setframerate(target_sr)
-    wf.writeframes(pcm.tobytes())
-sys.stdout.buffer.write(buf.getvalue())
-"""
-    payload = json.dumps({
-        "onnx": str(onnx_p),
-        "voices": str(voices_p),
-        "extra_dir": str(extra_dir),
-        "recipe": recipe,
-        "text": text,
-        "speed": speed,
-        "lang": lang,
-        "volume_pct": volume_pct,
-    }).encode("utf-8")
-    proc = subprocess.run([py_bin, "-c", worker], input=payload, capture_output=True, timeout=120)
+    proc = subprocess.run(
+        [
+            py_bin,
+            str(Path(__file__).resolve()),
+            "speak",
+            "--voice", f"kokoro:{spec}",
+            "--text", text,
+            "--rate", str(rate_pct),
+            "--volume", str(volume_pct),
+            "--stdout-wav",
+        ],
+        capture_output=True,
+        timeout=60,
+    )
     if proc.returncode != 0 or not proc.stdout.startswith(b"RIFF"):
         raise RuntimeError(f"Kokoro synthesis failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
     return proc.stdout
 
 
-def _synthesize_pocket_direct(text: str, voice_name: str, volume_pct: float) -> bytes:
-    """Synthesize via Kyutai Pocket TTS on CPU (~200 ms first chunk)."""
-    pocket_dir = get_models_dir() / "pocket-tts"
-    py_bin = find_python_with_module("pocket_tts")
-    if not py_bin:
-        raise RuntimeError("pocket_tts package not installed in Lume venv.")
+def _synthesize_pocket_inprocess(
+    text: str,
+    voice_name: str,
+    volume_pct: float,
+    *,
+    reuse_cache: bool = False,
+) -> bytes:
+    global _WARM_POCKET
+    import torch
+    from pocket_tts import TTSModel
 
-    # Prefer v4 language-matched embeddings first, then built-in voice name, then v3/v1 fallback
+    torch.set_num_threads(default_cpu_threads())
+    pocket_dir = get_models_dir() / "pocket-tts"
     voice_arg = voice_name
     v4_cand = pocket_dir / "languages" / "english" / "embeddings" / f"{voice_name}.safetensors"
     if Path(voice_name).is_file():
@@ -849,40 +927,55 @@ def _synthesize_pocket_direct(text: str, voice_name: str, volume_pct: float) -> 
     elif v4_cand.is_file():
         voice_arg = str(v4_cand)
 
-    worker = r"""
-import io, json, sys, wave
-import numpy as np
-from pocket_tts import TTSModel
+    if reuse_cache and _WARM_POCKET is not None:
+        model = _WARM_POCKET
+    else:
+        model = TTSModel.load_model()
+        if reuse_cache:
+            _WARM_POCKET = model
 
-cfg = json.loads(sys.stdin.read())
-model = TTSModel.load_model()
-state = model.get_state_for_audio_prompt(cfg["voice"])
-audio = model.generate_audio(state, cfg["text"])
-arr = audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
-sr = int(model.sample_rate)
-target_sr = 44100
-if sr != target_sr and arr.size > 0:
-    out_len = max(1, int(round(arr.size * target_sr / sr)))
-    x_old = np.linspace(0.0, 1.0, arr.size, endpoint=False)
-    x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
-    arr = np.interp(x_new, x_old, arr).astype(np.float32)
-gain = max(0.25, min(1.75, 1.0 + float(cfg["volume_pct"]) / 100.0))
-arr = arr * gain
-peak = float(np.max(np.abs(arr))) if arr.size else 0.0
-if peak > 0.94:
-    arr = arr * (0.94 / peak)
-stereo = np.stack([arr, arr], axis=-1)
-pcm = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype(np.int16)
-buf = io.BytesIO()
-with wave.open(buf, "wb") as wf:
-    wf.setnchannels(2)
-    wf.setsampwidth(2)
-    wf.setframerate(target_sr)
-    wf.writeframes(pcm.tobytes())
-sys.stdout.buffer.write(buf.getvalue())
-"""
-    payload = json.dumps({"voice": voice_arg, "text": text, "volume_pct": volume_pct}).encode("utf-8")
-    proc = subprocess.run([py_bin, "-c", worker], input=payload, capture_output=True, timeout=180)
+    if reuse_cache and voice_arg in _WARM_POCKET_STATES:
+        state = _WARM_POCKET_STATES[voice_arg]
+    else:
+        state = model.get_state_for_audio_prompt(voice_arg)
+        if reuse_cache:
+            if len(_WARM_POCKET_STATES) >= 8:
+                _WARM_POCKET_STATES.clear()
+            _WARM_POCKET_STATES[voice_arg] = state
+
+    audio = model.generate_audio(state, text)
+    arr = audio.detach().cpu().numpy()
+    return encode_stereo_44k_wav(arr, int(model.sample_rate), volume_pct=volume_pct)
+
+
+def _synthesize_pocket_direct(
+    text: str,
+    voice_name: str,
+    volume_pct: float,
+    *,
+    reuse_cache: bool = False,
+) -> bytes:
+    """Synthesize via Kyutai Pocket TTS on CPU (~200 ms first chunk)."""
+    if _has_inprocess_module("pocket_tts") and _has_inprocess_module("torch"):
+        return _synthesize_pocket_inprocess(text, voice_name, volume_pct, reuse_cache=reuse_cache)
+
+    py_bin = find_python_with_module("pocket_tts")
+    if not py_bin:
+        raise RuntimeError("pocket_tts package not installed in Lume venv.")
+
+    proc = subprocess.run(
+        [
+            py_bin,
+            str(Path(__file__).resolve()),
+            "speak",
+            "--voice", f"pocket:{voice_name}",
+            "--text", text,
+            "--volume", str(volume_pct),
+            "--stdout-wav",
+        ],
+        capture_output=True,
+        timeout=90,
+    )
     if proc.returncode != 0 or not proc.stdout.startswith(b"RIFF"):
         raise RuntimeError(f"Pocket TTS synthesis failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
     return proc.stdout
@@ -890,6 +983,14 @@ sys.stdout.buffer.write(buf.getvalue())
 
 def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) -> bytes:
     """Synthesize via Orpheus 3B Q4_K_M GGUF (llama.cpp) + SNAC 24 kHz ONNX decoder."""
+    min_ram = int(os.environ.get("LUME_ORPHEUS_MIN_RAM_MB", "2400"))
+    avail_ram = get_available_ram_mb()
+    if avail_ram < min_ram:
+        raise RuntimeError(
+            f"Orpheus 3B requires >= {min_ram} MiB available RAM (currently {avail_ram} MiB); "
+            "falling back to fast local Kokoro."
+        )
+
     orpheus_dir = get_models_dir() / "orpheus-3b-gguf"
     gguf_path = orpheus_dir / "orpheus-3b-0.1-ft-q4_k_m.gguf"
     snac_onnx = orpheus_dir / "snac_24khz" / "onnx" / "decoder_model_int8.onnx"
@@ -899,13 +1000,16 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
     if not llama_bin:
         raise RuntimeError("llama-completion / llama-cli binary not found for Orpheus GGUF.")
 
+    word_count = max(1, len(text.split()))
+    n_pred = min(360, max(96, word_count * 22))
     prompt = f"<|audio|>{voice_name}: {text}<|eot_id|><custom_token_4>"
     proc = subprocess.run(
         [
             llama_bin,
             "-m", str(gguf_path),
             "-p", prompt,
-            "-n", "512",
+            "-n", str(n_pred),
+            "-t", str(default_cpu_threads()),
             "--temp", "0.6",
             "--top-p", "0.9",
             "--repeat-penalty", "1.1",
@@ -915,7 +1019,7 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
         ],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=50,
     )
     raw_out = proc.stdout or ""
     tok_ids = [int(m) for m in re.findall(r"<custom_token_(\d+)>", raw_out)]
@@ -942,7 +1046,11 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
         l1.extend([c1, c4])
         l2.extend([c2, c3, c5, c6])
 
-    sess = ort.InferenceSession(str(snac_onnx), providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(
+        str(snac_onnx),
+        sess_options=_ort_session_options(),
+        providers=["CPUExecutionProvider"],
+    )
     in_names = [inp.name for inp in sess.get_inputs()]
     feeds = {
         in_names[0]: np.asarray([l0], dtype=np.int64),
@@ -953,66 +1061,188 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
     return encode_stereo_44k_wav(audio, 24000, volume_pct=volume_pct)
 
 
+def _synthesize_qwen3_inprocess(text: str, voice_name: str, volume_pct: float, instruct: str = "") -> bytes:
+    import torch
+    from qwen_tts import Qwen3TTSModel
+
+    qwen_dir = get_models_dir() / "qwen3-tts-0.6b"
+    torch.set_num_threads(default_cpu_threads())
+    word_count = max(1, len(text.split()))
+    max_tokens = min(220, max(64, word_count * 14))
+
+    try:
+        model = Qwen3TTSModel.from_pretrained(str(qwen_dir), device_map="cpu", dtype=torch.bfloat16)
+    except Exception:
+        model = Qwen3TTSModel.from_pretrained(str(qwen_dir), device_map="cpu", dtype=torch.float32)
+
+    try:
+        wavs, sr = model.generate_custom_voice(
+            text=text,
+            language="English",
+            speaker=voice_name,
+            instruct=instruct or None,
+            max_new_tokens=max_tokens,
+        )
+        return encode_stereo_44k_wav(wavs[0], int(sr), volume_pct=volume_pct)
+    finally:
+        del model
+        gc.collect()
+
+
 def _synthesize_qwen3_direct(text: str, voice_name: str, volume_pct: float, instruct: str = "") -> bytes:
-    """Synthesize via Qwen3-TTS-12Hz-0.6B-CustomVoice (Apache 2.0)."""
+    """Synthesize via Qwen3-TTS-12Hz-0.6B-CustomVoice (Apache 2.0) with RAM guard and bfloat16."""
+    min_ram = int(os.environ.get("LUME_QWEN3_MIN_RAM_MB", "2800"))
+    avail_ram = get_available_ram_mb()
+    if avail_ram < min_ram:
+        raise RuntimeError(
+            f"Qwen3-TTS 0.6B requires >= {min_ram} MiB available RAM (currently {avail_ram} MiB); "
+            "falling back to fast local Kokoro."
+        )
+
     qwen_dir = get_models_dir() / "qwen3-tts-0.6b"
     if not (qwen_dir / "model.safetensors").is_file():
         raise RuntimeError("Qwen3-TTS 0.6B weights not found. Run: lume --download-models qwen3")
+
+    if _has_inprocess_module("qwen_tts") and _has_inprocess_module("torch"):
+        return _synthesize_qwen3_inprocess(text, voice_name, volume_pct, instruct=instruct)
+
     py_bin = find_python_with_module("qwen_tts")
     if not py_bin:
         raise RuntimeError("qwen-tts runtime package not installed in Lume venv.")
 
-    worker = r"""
-import io, json, sys, wave
-import numpy as np
-import torch
-from qwen_tts import Qwen3TTSModel
-
-cfg = json.loads(sys.stdin.read())
-model = Qwen3TTSModel.from_pretrained(cfg["model_dir"], device_map="cpu", dtype=torch.float32)
-wavs, sr = model.generate_custom_voice(
-    text=cfg["text"],
-    language="English",
-    speaker=cfg["speaker"],
-    instruct=cfg["instruct"] or None,
-)
-arr = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
-target_sr = 44100
-if sr != target_sr and arr.size > 0:
-    out_len = max(1, int(round(arr.size * target_sr / sr)))
-    x_old = np.linspace(0.0, 1.0, arr.size, endpoint=False)
-    x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
-    arr = np.interp(x_new, x_old, arr).astype(np.float32)
-gain = max(0.25, min(1.75, 1.0 + float(cfg["volume_pct"]) / 100.0))
-arr = arr * gain
-peak = float(np.max(np.abs(arr))) if arr.size else 0.0
-if peak > 0.94:
-    arr = arr * (0.94 / peak)
-stereo = np.stack([arr, arr], axis=-1)
-pcm = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype(np.int16)
-buf = io.BytesIO()
-with wave.open(buf, "wb") as wf:
-    wf.setnchannels(2)
-    wf.setsampwidth(2)
-    wf.setframerate(target_sr)
-    wf.writeframes(pcm.tobytes())
-sys.stdout.buffer.write(buf.getvalue())
-"""
-    payload = json.dumps({
-        "model_dir": str(qwen_dir),
-        "text": text,
-        "speaker": voice_name,
-        "instruct": instruct,
-        "volume_pct": volume_pct,
-    }).encode("utf-8")
-    proc = subprocess.run([py_bin, "-c", worker], input=payload, capture_output=True, timeout=240)
+    proc = subprocess.run(
+        [
+            py_bin,
+            str(Path(__file__).resolve()),
+            "speak",
+            "--voice", f"qwen3:{voice_name}",
+            "--text", text,
+            "--volume", str(volume_pct),
+            "--instruct", instruct,
+            "--stdout-wav",
+        ],
+        capture_output=True,
+        timeout=90,
+    )
     if proc.returncode != 0 or not proc.stdout.startswith(b"RIFF"):
         raise RuntimeError(f"Qwen3-TTS synthesis failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
     return proc.stdout
 
 
+def _synthesize_chatterbox_inprocess(text: str, cb_dir: Path, ref_wav: Path, volume_pct: float) -> bytes:
+    import numpy as np
+    import onnxruntime as ort
+    import soundfile as sf
+    from tokenizers import Tokenizer
+
+    start_speech_token = 6561
+    stop_speech_token = 6562
+    silence_token = 4299
+    num_kv_heads = 16
+    head_dim = 64
+
+    tok = Tokenizer.from_file(str(cb_dir / "tokenizer.json"))
+    ref, sr = sf.read(str(ref_wav), dtype="float32")
+    if ref.ndim == 2:
+        ref = ref.mean(axis=1)
+    if sr != 24000:
+        out_len = max(1, int(round(ref.size * 24000 / sr)))
+        ref = np.interp(
+            np.linspace(0, 1, out_len, endpoint=False),
+            np.linspace(0, 1, ref.size, endpoint=False),
+            ref,
+        ).astype(np.float32)
+    ref = ref[: 24000 * 10]
+    audio_values = ref[np.newaxis, :].astype(np.float32)
+
+    opts = _ort_session_options()
+    enc_sess = ort.InferenceSession(str(cb_dir / "onnx" / "speech_encoder_q4f16.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
+    emb_sess = ort.InferenceSession(str(cb_dir / "onnx" / "embed_tokens_q4f16.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
+    lm_sess = ort.InferenceSession(str(cb_dir / "onnx" / "language_model_q4f16.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
+    dec_sess = ort.InferenceSession(str(cb_dir / "onnx" / "conditional_decoder_q4f16.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
+
+    input_ids = np.asarray([tok.encode(text).ids], dtype=np.int64)
+    generate_tokens = np.array([[start_speech_token]], dtype=np.int64)
+    penalty = 1.2
+    past_key_values: dict[str, Any] = {}
+    attention_mask = None
+    position_ids = None
+    prompt_token = None
+    speaker_embeddings = None
+    speaker_features = None
+
+    max_steps = min(220, max(60, len(text.split()) * 16))
+    for step in range(max_steps):
+        inputs_embeds = emb_sess.run(None, {"input_ids": input_ids})[0]
+        if step == 0:
+            cond_emb, prompt_token, speaker_embeddings, speaker_features = enc_sess.run(
+                None, {"audio_values": audio_values}
+            )
+            inputs_embeds = np.concatenate((cond_emb, inputs_embeds), axis=1)
+            batch_size, seq_len, _ = inputs_embeds.shape
+            past_key_values = {
+                inp.name: np.zeros(
+                    [batch_size, num_kv_heads, 0, head_dim],
+                    dtype=np.float16 if inp.type == "tensor(float16)" else np.float32,
+                )
+                for inp in lm_sess.get_inputs()
+                if "past_key_values" in inp.name
+            }
+            attention_mask = np.ones((batch_size, seq_len), dtype=np.int64)
+            position_ids = np.arange(seq_len, dtype=np.int64).reshape(1, -1).repeat(batch_size, axis=0)
+
+        outs = lm_sess.run(
+            None,
+            dict(
+                inputs_embeds=inputs_embeds,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                **past_key_values,
+            ),
+        )
+        logits = outs[0][:, -1, :]
+        present_key_values = outs[1:]
+
+        score = np.take_along_axis(logits, generate_tokens, axis=1)
+        score = np.where(score < 0, score * penalty, score / penalty)
+        logits_proc = logits.copy()
+        np.put_along_axis(logits_proc, generate_tokens, score, axis=1)
+
+        input_ids = np.argmax(logits_proc, axis=-1, keepdims=True).astype(np.int64)
+        generate_tokens = np.concatenate((generate_tokens, input_ids), axis=-1)
+        if (input_ids.flatten() == stop_speech_token).all():
+            break
+
+        attention_mask = np.concatenate([attention_mask, np.ones((1, 1), dtype=np.int64)], axis=1)
+        position_ids = position_ids[:, -1:] + 1
+        for j, key in enumerate(past_key_values):
+            past_key_values[key] = present_key_values[j]
+
+    speech_tokens = generate_tokens[:, 1:-1] if generate_tokens.shape[1] > 2 else generate_tokens[:, 1:]
+    silence_tokens = np.full((speech_tokens.shape[0], 3), silence_token, dtype=np.int64)
+    speech_tokens = np.concatenate([prompt_token, speech_tokens, silence_tokens], axis=1)
+
+    wav = dec_sess.run(
+        None,
+        dict(
+            speech_tokens=speech_tokens,
+            speaker_embeddings=speaker_embeddings,
+            speaker_features=speaker_features,
+        ),
+    )[0].reshape(-1)
+    return encode_stereo_44k_wav(wav, 24000, volume_pct=volume_pct)
+
+
 def _synthesize_chatterbox_direct(text: str, voice_name: str, volume_pct: float) -> bytes:
     """Synthesize via Chatterbox Turbo ONNX (q4f16 CPU ONNX runtime)."""
+    min_ram = int(os.environ.get("LUME_CHATTERBOX_MIN_RAM_MB", "1100"))
+    avail_ram = get_available_ram_mb()
+    if avail_ram < min_ram:
+        raise RuntimeError(
+            f"Chatterbox Turbo requires >= {min_ram} MiB available RAM (currently {avail_ram} MiB); "
+            "falling back to fast local Kokoro."
+        )
+
     cb_dir = get_models_dir() / "chatterbox-turbo-onnx"
     if not (cb_dir / "onnx" / "language_model_q4f16.onnx_data").is_file():
         raise RuntimeError("Chatterbox Turbo ONNX weights not found. Run: lume --download-models chatterbox")
@@ -1033,134 +1263,30 @@ def _synthesize_chatterbox_direct(text: str, voice_name: str, volume_pct: float)
     if ref_wav is None:
         raise RuntimeError("Chatterbox requires a reference WAV clip. Run: lume --download-models refs")
 
+    if (
+        _has_inprocess_module("onnxruntime")
+        and _has_inprocess_module("soundfile")
+        and _has_inprocess_module("tokenizers")
+    ):
+        return _synthesize_chatterbox_inprocess(text, cb_dir, ref_wav, volume_pct)
+
     py_bin = find_python_with_module("onnxruntime")
     if not py_bin:
         raise RuntimeError("onnxruntime not available.")
 
-    # Use Chatterbox Turbo ONNX 4-stage pipeline (ResembleAI official ONNX inference spec)
-    worker = r"""
-import io, json, sys, wave
-from pathlib import Path
-import numpy as np
-import onnxruntime as ort
-import soundfile as sf
-from tokenizers import Tokenizer
-
-START_SPEECH_TOKEN = 6561
-STOP_SPEECH_TOKEN = 6562
-SILENCE_TOKEN = 4299
-NUM_KV_HEADS = 16
-HEAD_DIM = 64
-
-cfg = json.loads(sys.stdin.read())
-cb_dir = Path(cfg["cb_dir"])
-tok = Tokenizer.from_file(str(cb_dir / "tokenizer.json"))
-
-ref, sr = sf.read(cfg["ref_wav"], dtype="float32")
-if ref.ndim == 2:
-    ref = ref.mean(axis=1)
-if sr != 24000:
-    out_len = max(1, int(round(ref.size * 24000 / sr)))
-    ref = np.interp(np.linspace(0, 1, out_len, endpoint=False), np.linspace(0, 1, ref.size, endpoint=False), ref).astype(np.float32)
-ref = ref[: 24000 * 10]
-audio_values = ref[np.newaxis, :].astype(np.float32)
-
-enc_sess = ort.InferenceSession(str(cb_dir / "onnx" / "speech_encoder_q4f16.onnx"), providers=["CPUExecutionProvider"])
-emb_sess = ort.InferenceSession(str(cb_dir / "onnx" / "embed_tokens_q4f16.onnx"), providers=["CPUExecutionProvider"])
-lm_sess  = ort.InferenceSession(str(cb_dir / "onnx" / "language_model_q4f16.onnx"), providers=["CPUExecutionProvider"])
-dec_sess = ort.InferenceSession(str(cb_dir / "onnx" / "conditional_decoder_q4f16.onnx"), providers=["CPUExecutionProvider"])
-
-input_ids = np.asarray([tok.encode(cfg["text"]).ids], dtype=np.int64)
-generate_tokens = np.array([[START_SPEECH_TOKEN]], dtype=np.int64)
-penalty = 1.2
-past_key_values = {}
-attention_mask = None
-position_ids = None
-prompt_token = None
-speaker_embeddings = None
-speaker_features = None
-
-for step in range(280):
-    inputs_embeds = emb_sess.run(None, {"input_ids": input_ids})[0]
-    if step == 0:
-        cond_emb, prompt_token, speaker_embeddings, speaker_features = enc_sess.run(
-            None, {"audio_values": audio_values}
-        )
-        inputs_embeds = np.concatenate((cond_emb, inputs_embeds), axis=1)
-        batch_size, seq_len, _ = inputs_embeds.shape
-        past_key_values = {
-            inp.name: np.zeros(
-                [batch_size, NUM_KV_HEADS, 0, HEAD_DIM],
-                dtype=np.float16 if inp.type == "tensor(float16)" else np.float32,
-            )
-            for inp in lm_sess.get_inputs()
-            if "past_key_values" in inp.name
-        }
-        attention_mask = np.ones((batch_size, seq_len), dtype=np.int64)
-        position_ids = np.arange(seq_len, dtype=np.int64).reshape(1, -1).repeat(batch_size, axis=0)
-
-    outs = lm_sess.run(
-        None,
-        dict(
-            inputs_embeds=inputs_embeds,
-            attention_mask=attention_mask,
-            position_ids=position_ids,
-            **past_key_values,
-        ),
+    proc = subprocess.run(
+        [
+            py_bin,
+            str(Path(__file__).resolve()),
+            "speak",
+            "--voice", f"chatterbox:{voice_name}",
+            "--text", text,
+            "--volume", str(volume_pct),
+            "--stdout-wav",
+        ],
+        capture_output=True,
+        timeout=90,
     )
-    logits = outs[0][:, -1, :]
-    present_key_values = outs[1:]
-
-    # RepetitionPenaltyLogitsProcessor
-    score = np.take_along_axis(logits, generate_tokens, axis=1)
-    score = np.where(score < 0, score * penalty, score / penalty)
-    logits_proc = logits.copy()
-    np.put_along_axis(logits_proc, generate_tokens, score, axis=1)
-
-    input_ids = np.argmax(logits_proc, axis=-1, keepdims=True).astype(np.int64)
-    generate_tokens = np.concatenate((generate_tokens, input_ids), axis=-1)
-    if (input_ids.flatten() == STOP_SPEECH_TOKEN).all():
-        break
-
-    attention_mask = np.concatenate([attention_mask, np.ones((1, 1), dtype=np.int64)], axis=1)
-    position_ids = position_ids[:, -1:] + 1
-    for j, key in enumerate(past_key_values):
-        past_key_values[key] = present_key_values[j]
-
-speech_tokens = generate_tokens[:, 1:-1] if generate_tokens.shape[1] > 2 else generate_tokens[:, 1:]
-silence_tokens = np.full((speech_tokens.shape[0], 3), SILENCE_TOKEN, dtype=np.int64)
-speech_tokens = np.concatenate([prompt_token, speech_tokens, silence_tokens], axis=1)
-
-wav = dec_sess.run(
-    None,
-    dict(
-        speech_tokens=speech_tokens,
-        speaker_embeddings=speaker_embeddings,
-        speaker_features=speaker_features,
-    ),
-)[0].reshape(-1)
-
-sr_out = 24000
-target_sr = 44100
-out_len = max(1, int(round(wav.size * target_sr / sr_out)))
-arr = np.interp(np.linspace(0, 1, out_len, endpoint=False), np.linspace(0, 1, wav.size, endpoint=False), wav).astype(np.float32)
-gain = max(0.25, min(1.75, 1.0 + float(cfg["volume_pct"]) / 100.0))
-arr = arr * gain
-peak = float(np.max(np.abs(arr))) if arr.size else 0.0
-if peak > 0.94:
-    arr = arr * (0.94 / peak)
-stereo = np.stack([arr, arr], axis=-1)
-pcm = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype(np.int16)
-buf = io.BytesIO()
-with wave.open(buf, "wb") as wf:
-    wf.setnchannels(2)
-    wf.setsampwidth(2)
-    wf.setframerate(target_sr)
-    wf.writeframes(pcm.tobytes())
-sys.stdout.buffer.write(buf.getvalue())
-"""
-    payload = json.dumps({"cb_dir": str(cb_dir), "ref_wav": str(ref_wav), "text": text, "volume_pct": volume_pct}).encode("utf-8")
-    proc = subprocess.run([py_bin, "-c", worker], input=payload, capture_output=True, timeout=240)
     if proc.returncode != 0 or not proc.stdout.startswith(b"RIFF"):
         raise RuntimeError(f"Chatterbox synthesis failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
     return proc.stdout
@@ -1174,6 +1300,7 @@ def synthesize_open_weight_wav(
     pitch: str | int | float = 0,
     volume: str | int | float = 0,
     instruct: str = "",
+    reuse_cache: bool = False,
 ) -> bytes:
     """Synthesize 44.1 kHz stereo PCM16 WAV bytes from any open-weight local TTS engine."""
     del pitch  # pitch shifting is handled downstream in Lume's real-time DSP when requested
@@ -1186,9 +1313,9 @@ def synthesize_open_weight_wav(
     vol_pct = _parse_offset(volume, 0.0)
 
     if engine == "kokoro":
-        return _synthesize_kokoro_direct(text, spec, rate_pct, vol_pct)
+        return _synthesize_kokoro_direct(text, spec, rate_pct, vol_pct, reuse_cache=reuse_cache)
     if engine == "pocket":
-        return _synthesize_pocket_direct(text, spec, vol_pct)
+        return _synthesize_pocket_direct(text, spec, vol_pct, reuse_cache=reuse_cache)
     if engine == "chatterbox":
         return _synthesize_chatterbox_direct(text, spec, vol_pct)
     if engine == "qwen3":
@@ -1196,6 +1323,123 @@ def synthesize_open_weight_wav(
     if engine == "orpheus":
         return _synthesize_orpheus_direct(text, spec, vol_pct)
     raise ValueError(f"Unsupported local engine: {engine}")
+
+
+# ---------------------------------------------------------------------------
+# Lightweight Warm Loopback Daemon (:8779) for Fast Kokoro & Pocket TTS
+# ---------------------------------------------------------------------------
+
+class _ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def serve_warm_loopback(host: str = "127.0.0.1", port: int = 8779, idle_timeout: float = 600.0) -> int:
+    """Serve fast local TTS engines (kokoro, pocket) from warm RAM on loopback with auto idle-exit."""
+    last_activity = [time.monotonic()]
+    stop_event = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            last_activity[0] = time.monotonic()
+            if self.path == "/health":
+                self._send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "engines": ["kokoro", "pocket"],
+                        "loaded": {
+                            "kokoro": _WARM_KOKORO is not None,
+                            "pocket": _WARM_POCKET is not None,
+                        },
+                        "available_ram_mb": get_available_ram_mb(),
+                        "threads": default_cpu_threads(),
+                    },
+                )
+                return
+            self._send_json(404, {"error": "not found"})
+
+        def do_POST(self) -> None:
+            last_activity[0] = time.monotonic()
+            if self.path == "/shutdown":
+                self._send_json(200, {"status": "shutting_down"})
+                stop_event.set()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            if self.path != "/synthesize":
+                self._send_json(404, {"error": "not found"})
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 262144:
+                    self._send_json(400, {"error": "invalid payload length"})
+                    return
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                voice_id = str(body.get("voice", "")).strip()
+                text = str(body.get("text", "")).strip()
+                engine = voice_id.split(":", 1)[0].lower() if ":" in voice_id else ""
+                if engine not in ("kokoro", "pocket") or not text:
+                    self._send_json(400, {"error": "warm loopback handles kokoro and pocket voices only"})
+                    return
+
+                with _WARM_LOCK:
+                    wav = synthesize_open_weight_wav(
+                        text,
+                        voice_id,
+                        rate=body.get("rate", 0),
+                        pitch=body.get("pitch", 0),
+                        volume=body.get("volume", 0),
+                        reuse_cache=True,
+                    )
+                last_activity[0] = time.monotonic()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                self.wfile.write(wav)
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+
+    try:
+        server = _ReusableThreadingHTTPServer((host, int(port)), Handler)
+    except OSError:
+        # Another warm Lume loopback server is already listening on this port.
+        return 0
+
+    def _on_signal(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    if idle_timeout > 0:
+        def _watchdog() -> None:
+            while not stop_event.wait(5.0):
+                if (time.monotonic() - last_activity[0]) >= idle_timeout:
+                    stop_event.set()
+                    server.shutdown()
+                    return
+
+        threading.Thread(target=_watchdog, daemon=True).start()
+
+    try:
+        server.serve_forever(poll_interval=0.5)
+    finally:
+        server.server_close()
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -1227,7 +1471,15 @@ def main(argv: list[str] | None = None) -> int:
     p_sp.add_argument("--output", default="")
     p_sp.add_argument("--stdout-wav", action="store_true")
 
+    p_srv = sub.add_parser("serve", help="Run lightweight warm loopback server for fast Kokoro/Pocket TTS")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8779)
+    p_srv.add_argument("--idle-timeout", type=float, default=600.0)
+
     args = parser.parse_args(argv)
+
+    if args.cmd == "serve":
+        return serve_warm_loopback(host=args.host, port=args.port, idle_timeout=args.idle_timeout)
 
     if args.cmd == "status":
         st = get_family_status()

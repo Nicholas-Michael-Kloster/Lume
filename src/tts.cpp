@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -42,6 +43,10 @@ constexpr const char* kSecMsGecVer = "2-143.0.3650.75";
 constexpr double kWinEpoch = 11644473600.0;
 
 std::atomic<double> g_clock_skew_sec{0.0};
+std::atomic<uint64_t> g_tts_cancel_epoch{0};
+#if defined(__linux__) || defined(__APPLE__)
+std::atomic<pid_t> g_active_tts_pgid{0};
+#endif
 
 // ── Exact C++20 Port of Edge Sec-MS-GEC v2 (CS64 + Salted SHA-256) ───────────
 
@@ -377,15 +382,23 @@ public:
                 break;
             }
             if (errno == EINPROGRESS) {
-                struct pollfd pfd{fd, POLLOUT, 0};
-                if (::poll(&pfd, 1, timeout_ms) > 0) {
+                const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+                while (std::chrono::steady_clock::now() < deadline) {
+                    if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch) {
+                        break;
+                    }
+                    struct pollfd pfd{fd, POLLOUT, 0};
+                    int pr = ::poll(&pfd, 1, 100);
+                    if (pr < 0) break;
+                    if (pr == 0) continue;
                     int so_err = 0;
                     socklen_t slen = sizeof(so_err);
                     if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
                         ::fcntl(fd, F_SETFL, flags);
                         sock = fd;
-                        break;
                     }
+                    break;
                 }
             }
             ::close(fd);
@@ -668,7 +681,8 @@ bool synthesize_edge_mp3(
 
 // ── Local Loopback Kokoro-82M / Zoe-Voice Studio (:8766) HTTP Client ─────────
 
-bool http_loopback_request(
+bool http_loopback_request_port(
+    uint16_t port,
     const char* method,
     const std::string& path,
     const std::string& body_json,
@@ -680,7 +694,7 @@ bool http_loopback_request(
     if (fd < 0) return false;
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(8766);
+    addr.sin_port = htons(port);
     ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
     int flags = ::fcntl(fd, F_GETFL, 0);
@@ -689,7 +703,7 @@ bool http_loopback_request(
     if (rc != 0) {
         if (errno != EINPROGRESS) { ::close(fd); return false; }
         struct pollfd pfd{fd, POLLOUT, 0};
-        if (::poll(&pfd, 1, 350) <= 0) { ::close(fd); return false; }
+        if (::poll(&pfd, 1, 220) <= 0) { ::close(fd); return false; }
         int so_err = 0;
         socklen_t slen = sizeof(so_err);
         if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0 || so_err != 0) {
@@ -697,14 +711,10 @@ bool http_loopback_request(
             return false;
         }
     }
-    ::fcntl(fd, F_SETFL, flags);
-    struct timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
-    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
     std::ostringstream req;
     req << method << " " << path << " HTTP/1.1\r\n"
-        << "Host: 127.0.0.1:8766\r\n"
+        << "Host: 127.0.0.1:" << port << "\r\n"
         << "Connection: close\r\n";
     if (!body_json.empty()) {
         req << "Content-Type: application/json\r\n"
@@ -712,19 +722,44 @@ bool http_loopback_request(
     }
     req << "\r\n" << body_json;
     std::string req_s = req.str();
+
+    const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+
     size_t sent = 0;
     while (sent < req_s.size()) {
+        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch ||
+            std::chrono::steady_clock::now() >= deadline) {
+            ::close(fd);
+            return false;
+        }
+        struct pollfd pfd{fd, POLLOUT, 0};
+        int pr = ::poll(&pfd, 1, 100);
+        if (pr < 0) { ::close(fd); return false; }
+        if (pr == 0) continue;
         ssize_t n = ::send(fd, req_s.data() + sent, req_s.size() - sent, 0);
-        if (n <= 0) { ::close(fd); return false; }
-        sent += static_cast<size_t>(n);
+        if (n > 0) sent += static_cast<size_t>(n);
+        else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        else { ::close(fd); return false; }
     }
 
     std::vector<uint8_t> raw;
-    uint8_t buf[8192];
+    uint8_t buf[16384];
     while (true) {
+        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch ||
+            std::chrono::steady_clock::now() >= deadline) {
+            ::close(fd);
+            return false;
+        }
+        struct pollfd pfd{fd, POLLIN, 0};
+        int pr = ::poll(&pfd, 1, 100);
+        if (pr < 0) break;
+        if (pr == 0) continue;
         ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        raw.insert(raw.end(), buf, buf + n);
+        if (n > 0) raw.insert(raw.end(), buf, buf + n);
+        else if (n == 0) break;
+        else if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        else break;
     }
     ::close(fd);
 
@@ -736,9 +771,18 @@ bool http_loopback_request(
     out_body.assign(raw.begin() + static_cast<ptrdiff_t>(hdr_end + 4), raw.end());
     return !out_body.empty();
 #else
-    (void)method; (void)path; (void)body_json; (void)timeout_ms;
+    (void)port; (void)method; (void)path; (void)body_json; (void)timeout_ms;
     return false;
 #endif
+}
+
+bool http_loopback_request(
+    const char* method,
+    const std::string& path,
+    const std::string& body_json,
+    std::vector<uint8_t>& out_body,
+    int timeout_ms = 2500) {
+    return http_loopback_request_port(8766, method, path, body_json, out_body, timeout_ms);
 }
 
 bool synthesize_via_kokoro_8766(std::string_view text, StereoBuffer& out) {
@@ -770,9 +814,12 @@ bool run_process_pipe(
     const std::vector<std::string>& argv,
     const uint8_t* stdin_data,
     size_t stdin_len,
-    std::vector<uint8_t>& stdout_data) {
+    std::vector<uint8_t>& stdout_data,
+    int timeout_ms = 25000,
+    bool cancellable = false) {
     stdout_data.clear();
 #if defined(__linux__) || defined(__APPLE__)
+    const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
     int in_pipe[2] = {-1, -1};
     int out_pipe[2] = {-1, -1};
     if (::pipe(in_pipe) != 0) return false;
@@ -789,6 +836,8 @@ bool run_process_pipe(
         return false;
     }
     if (pid == 0) {
+        // Isolate child + any grandchildren in a dedicated process group so cancellation kills the entire tree.
+        ::setpgid(0, 0);
         ::dup2(in_pipe[0], STDIN_FILENO);
         ::dup2(out_pipe[1], STDOUT_FILENO);
         int devnull = ::open("/dev/null", O_WRONLY);
@@ -798,6 +847,11 @@ bool run_process_pipe(
         }
         ::close(in_pipe[0]); ::close(in_pipe[1]);
         ::close(out_pipe[0]); ::close(out_pipe[1]);
+        long max_fd = ::sysconf(_SC_OPEN_MAX);
+        if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+        for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
+            ::close(fd);
+        }
         std::vector<char*> c_args;
         c_args.reserve(argv.size() + 1);
         for (const auto& s : argv) c_args.push_back(const_cast<char*>(s.c_str()));
@@ -806,23 +860,34 @@ bool run_process_pipe(
         _exit(127);
     }
 
+    ::setpgid(pid, pid);
+    if (cancellable) {
+        g_active_tts_pgid.store(pid, std::memory_order_release);
+    }
+
     ::close(in_pipe[0]);
     ::close(out_pipe[1]);
 
-    // Interleave non-blocking writes and reads via poll() so large MP3/WAV pipes NEVER deadlock!
     ::fcntl(in_pipe[1], F_SETFL, ::fcntl(in_pipe[1], F_GETFL, 0) | O_NONBLOCK);
     ::fcntl(out_pipe[0], F_SETFL, ::fcntl(out_pipe[0], F_GETFL, 0) | O_NONBLOCK);
 
     size_t written = 0;
     bool in_open = true;
     bool out_open = true;
+    bool aborted = false;
     if (!stdin_data || stdin_len == 0) {
         ::close(in_pipe[1]);
         in_open = false;
     }
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(500, timeout_ms));
     uint8_t rbuf[16384];
     while (in_open || out_open) {
+        if ((cancellable && g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch) ||
+            std::chrono::steady_clock::now() >= deadline) {
+            aborted = true;
+            break;
+        }
         struct pollfd pfds[2];
         int nfds = 0;
         int in_idx = -1, out_idx = -1;
@@ -834,7 +899,13 @@ bool run_process_pipe(
             out_idx = nfds;
             pfds[nfds++] = {out_pipe[0], POLLIN, 0};
         }
-        if (::poll(pfds, static_cast<nfds_t>(nfds), 10000) <= 0) break;
+        int pr = ::poll(pfds, static_cast<nfds_t>(nfds), 100);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            aborted = true;
+            break;
+        }
+        if (pr == 0) continue;
 
         if (in_idx >= 0 && (pfds[in_idx].revents & (POLLOUT | POLLERR | POLLHUP))) {
             ssize_t nw = ::write(in_pipe[1], stdin_data + written, stdin_len - written);
@@ -865,10 +936,33 @@ bool run_process_pipe(
     if (out_open) ::close(out_pipe[0]);
 
     int status = 0;
-    ::waitpid(pid, &status, 0);
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (aborted) {
+        // Terminate entire child process group quickly so Stop / timeout NEVER hangs GUI!
+        ::kill(-pid, SIGTERM);
+        bool reaped = false;
+        for (int tries = 0; tries < 15; ++tries) {
+            if (::waitpid(pid, &status, WNOHANG) == pid) {
+                reaped = true;
+                break;
+            }
+            ::usleep(10000);
+        }
+        if (!reaped) {
+            ::kill(-pid, SIGKILL);
+            ::waitpid(pid, &status, 0);
+        }
+        stdout_data.clear();
+    } else {
+        ::waitpid(pid, &status, 0);
+    }
+
+    if (cancellable) {
+        pid_t expected = pid;
+        g_active_tts_pgid.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+    }
+    return !aborted && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #else
-    (void)argv; (void)stdin_data; (void)stdin_len;
+    (void)argv; (void)stdin_data; (void)stdin_len; (void)timeout_ms; (void)cancellable;
     return false;
 #endif
 }
@@ -925,6 +1019,69 @@ std::string find_local_tts_python() {
     return "python3";
 }
 
+std::atomic<int64_t> g_last_warm_spawn_sec{0};
+
+bool is_fast_warm_local_voice(std::string_view voice_id) noexcept {
+    auto starts = [voice_id](std::string_view pref) {
+        if (voice_id.size() < pref.size()) return false;
+        for (size_t i = 0; i < pref.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(voice_id[i])) != pref[i]) return false;
+        }
+        return true;
+    };
+    return starts("kokoro:") || starts("pocket:");
+}
+
+void maybe_spawn_warm_local_tts_daemon(const std::filesystem::path& script, const std::string& py) noexcept {
+#if defined(__linux__) || defined(__APPLE__)
+    const int64_t now_s = static_cast<int64_t>(std::time(nullptr));
+    int64_t prev = g_last_warm_spawn_sec.load(std::memory_order_acquire);
+    if (now_s - prev < 15) return;
+    if (!g_last_warm_spawn_sec.compare_exchange_strong(prev, now_s, std::memory_order_acq_rel)) return;
+
+    pid_t pid = ::fork();
+    if (pid == 0) {
+        ::setsid();
+        pid_t grand = ::fork();
+        if (grand == 0) {
+            int dn = ::open("/dev/null", O_RDWR);
+            if (dn >= 0) {
+                ::dup2(dn, STDIN_FILENO);
+                ::dup2(dn, STDOUT_FILENO);
+                ::dup2(dn, STDERR_FILENO);
+                if (dn > 2) ::close(dn);
+            }
+            long max_fd = ::sysconf(_SC_OPEN_MAX);
+            if (max_fd < 0 || max_fd > 4096) max_fd = 4096;
+            for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
+                ::close(fd);
+            }
+            std::string script_s = script.string();
+            char* args[] = {
+                const_cast<char*>(py.c_str()),
+                const_cast<char*>(script_s.c_str()),
+                const_cast<char*>("serve"),
+                const_cast<char*>("--host"),
+                const_cast<char*>("127.0.0.1"),
+                const_cast<char*>("--port"),
+                const_cast<char*>("8779"),
+                const_cast<char*>("--idle-timeout"),
+                const_cast<char*>("600"),
+                nullptr,
+            };
+            ::execvp(args[0], args);
+            _exit(127);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        int st = 0;
+        ::waitpid(pid, &st, 0);
+    }
+#else
+    (void)script; (void)py;
+#endif
+}
+
 bool synthesize_via_open_weight_local(
     std::string_view text,
     std::string_view voice_id,
@@ -933,9 +1090,40 @@ bool synthesize_via_open_weight_local(
     int volume_pct,
     StereoBuffer& out) {
     out.samples.clear();
+    const bool fast_warm = is_fast_warm_local_voice(voice_id);
+    const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
+
+    // Fast path 1: Warm loopback local TTS server (127.0.0.1:8779) for Kokoro (~100 ms) and Pocket TTS (~400 ms).
+    // Heavy models (qwen3, orpheus, chatterbox) always run in an isolated cancellable process group
+    // so Stop/Cancel kills them in <150 ms and process exit returns 100% of RAM immediately.
+    if (fast_warm) {
+        JsonValue::Object payload;
+        payload["voice"] = JsonValue(voice_id);
+        payload["text"] = JsonValue(text);
+        payload["rate"] = JsonValue(static_cast<double>(rate_pct));
+        payload["pitch"] = JsonValue(static_cast<double>(pitch_hz));
+        payload["volume"] = JsonValue(static_cast<double>(volume_pct));
+        std::vector<uint8_t> warm_wav;
+        if (http_loopback_request_port(8779, "POST", "/synthesize", JsonValue(std::move(payload)).dump(-1), warm_wav, 25000) &&
+            warm_wav.size() >= 44) {
+            StereoBuffer decoded;
+            if (decode_wav_bytes(warm_wav.data(), warm_wav.size(), decoded)) {
+                out = resample_stereo_linear(decoded, kStudioSampleRate);
+                return !out.empty();
+            }
+        }
+        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch) {
+            return false;
+        }
+    }
+
     auto script = find_local_tts_script();
     if (script.empty()) return false;
     std::string py = find_local_tts_python();
+    if (fast_warm) {
+        maybe_spawn_warm_local_tts_daemon(script, py);
+    }
+
     std::vector<uint8_t> wav_bytes;
     std::vector<std::string> argv{
         py,
@@ -948,7 +1136,8 @@ bool synthesize_via_open_weight_local(
         "--volume", std::to_string(volume_pct),
         "--stdout-wav",
     };
-    if (!run_process_pipe(argv, nullptr, 0, wav_bytes) || wav_bytes.size() < 44) {
+    const int timeout_ms = fast_warm ? 30000 : 45000;
+    if (!run_process_pipe(argv, nullptr, 0, wav_bytes, timeout_ms, true) || wav_bytes.size() < 44) {
         return false;
     }
     StereoBuffer decoded;
@@ -960,6 +1149,16 @@ bool synthesize_via_open_weight_local(
 }
 
 }  // namespace
+
+void cancel_active_tts() noexcept {
+    g_tts_cancel_epoch.fetch_add(1, std::memory_order_acq_rel);
+#if defined(__linux__) || defined(__APPLE__)
+    pid_t pgid = g_active_tts_pgid.load(std::memory_order_acquire);
+    if (pgid > 0) {
+        ::kill(-pgid, SIGTERM);
+    }
+#endif
+}
 
 bool is_open_weight_local_voice(std::string_view voice_id) noexcept {
     auto starts = [voice_id](std::string_view pref) {
@@ -1249,9 +1448,23 @@ StereoBuffer synthesize_chunk_stereo(
     }
 
     if (is_open_weight_local_voice(voice_id)) {
+        const uint64_t epoch_before = g_tts_cancel_epoch.load(std::memory_order_acquire);
         StereoBuffer local_ow;
         if (synthesize_via_open_weight_local(text, voice_id, rate_pct, pitch_hz, volume_pct, local_ow)) {
             return local_ow;
+        }
+        // If user clicked Stop / switched voice, return immediately instead of falling through to network/fallback!
+        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != epoch_before) {
+            return {};
+        }
+        // If heavy CPU model failed/timed out (e.g. low RAM), fall back cleanly to fast local Kokoro Velvet!
+        if (voice_id.rfind("kokoro:", 0) != 0) {
+            if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, local_ow)) {
+                return local_ow;
+            }
+            if (g_tts_cancel_epoch.load(std::memory_order_acquire) != epoch_before) {
+                return {};
+            }
         }
     }
 
