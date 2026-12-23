@@ -10,17 +10,14 @@
 
 # Lume 2.0
 
-**Native C++20 and CUDA neural voice reader, multi-format book player, and real-time 5-band parametric equalizer for Ubuntu, Linux, Windows, macOS, Android, and iPhone.**
+**Native C++20 and CUDA voice reader, book player, and real-time 5-band parametric equalizer for Ubuntu, Linux, Windows, macOS, Android, and iPhone.**
 
 <p>
-  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume_2.0.0_amd64.deb"><img src="https://img.shields.io/badge/Ubuntu_%2F_Debian-C%2B%2B20_.deb-e34560?style=for-the-badge" alt="Download Ubuntu Debian C++20 .deb" /></a>
-  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-linux-x86_64.tar.gz"><img src="https://img.shields.io/badge/Linux_x86__64-Native_.tar.gz-2b2b30?style=for-the-badge" alt="Download Linux tar.gz" /></a>
-  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-windows-x64.zip"><img src="https://img.shields.io/badge/Windows_10%2F11-.zip_Bundle-3b82f6?style=for-the-badge" alt="Download Windows zip" /></a>
-</p>
-<p>
-  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-macos.zip"><img src="https://img.shields.io/badge/macOS_13%2B-Lume.app_Bundle-1e1e20?style=for-the-badge" alt="Download macOS Lume.app" /></a>
-  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/Lume-v2.0.0-android.apk"><img src="https://img.shields.io/badge/Android_8.0%2B-Signed_.apk-059669?style=for-the-badge" alt="Download Android APK" /></a>
-  <a href="https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-ios-xcode.zip"><img src="https://img.shields.io/badge/iPhone_%2F_iOS_17%2B-Xcode_%2B_Web_App-6366f1?style=for-the-badge" alt="Download iPhone iOS Xcode Bundle" /></a>
+  <a href="#download"><strong>Download</strong></a> ·
+  <a href="#ai-agent-prompt-download"><strong>AI Agent Prompt Download</strong></a> ·
+  <a href="#screenshots"><strong>Screenshots</strong></a> ·
+  <a href="#command-line-usage"><strong>CLI Usage</strong></a> ·
+  <a href="#building-from-source-c20--optional-cuda"><strong>Build From Source</strong></a>
 </p>
 
 <p>
@@ -28,6 +25,48 @@
 </p>
 
 </div>
+
+---
+
+## Download
+
+Pick your device below to download the ready-to-run `v2.0.0` release directly:
+
+| Platform | Direct Download | Run It |
+| :--- | :--- | :--- |
+| **Ubuntu / Debian** | [**Download `lume_2.0.0_amd64.deb`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume_2.0.0_amd64.deb) | `sudo apt install ./lume_2.0.0_amd64.deb` then open **Lume** |
+| **Linux (`x86_64`)** | [**Download `lume-v2.0.0-linux-x86_64.tar.gz`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-linux-x86_64.tar.gz) | Extract and run `./bin/lume-gui` |
+| **Windows 10 / 11** | [**Download `lume-v2.0.0-windows-x64.zip`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-windows-x64.zip) | Unzip and double-click `Launch Lume.bat` |
+| **macOS 13+** | [**Download `lume-v2.0.0-macos.zip`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-macos.zip) | Unzip and open `Lume.app` |
+| **Android 8.0+** | [**Download `Lume-v2.0.0-android.apk`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/Lume-v2.0.0-android.apk) | Open the `.apk` on your phone to install |
+| **iPhone / iOS 17+** | [**Download `lume-v2.0.0-ios-xcode.zip`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-ios-xcode.zip) | Open `apple/Lume.xcodeproj` in Xcode or add `web/index.html` to Home Screen |
+
+All release files and cryptographic checksums: [**GitHub Release `v2.0.0` & `SHA256SUMS.txt`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/tag/v2.0.0)
+
+---
+
+## AI Agent Prompt Download
+
+Copy the prompt below (click the copy icon in the top-right corner of the box) and paste it into **any AI coding agent** (Antigravity, Claude Code, Codex, Cursor, Windsurf, Gemini CLI, Copilot, Aider) on **Linux, Ubuntu, macOS, or Windows**. The agent will detect your system, verify the SHA-256 checksum, install Lume 2.0, and launch it for you:
+
+```text
+Download, verify, install, and launch Lume v2.0.0 from https://github.com/Nicholas-Michael-Kloster/Lume on my machine:
+
+1. Detect my operating system and CPU architecture.
+2. Fetch https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/SHA256SUMS.txt and download the matching v2.0.0 package from https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/ :
+   - Ubuntu / Debian (x86_64): lume_2.0.0_amd64.deb
+   - Other Linux (x86_64): lume-v2.0.0-linux-x86_64.tar.gz
+   - Windows 10/11 (x64): lume-v2.0.0-windows-x64.zip
+   - macOS 13+: lume-v2.0.0-macos.zip
+   (If my machine is Linux ARM64 or has NVIDIA nvcc and I want native CUDA compilation, clone https://github.com/Nicholas-Michael-Kloster/Lume.git and build with: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j)
+3. Verify the downloaded archive's SHA-256 hash against SHA256SUMS.txt before installing. Stop if the checksum does not match.
+4. Install and wire shortcuts cleanly for my OS:
+   - Ubuntu / Debian: install lume_2.0.0_amd64.deb via apt so /usr/bin/lume and /usr/bin/lume-gui are on PATH.
+   - Other Linux: extract lume-v2.0.0-linux-x86_64.tar.gz to ~/.local/share/lume and run bash desktop/linux/install-desktop-shortcut.sh (or symlink bin/lume and bin/lume-gui into ~/.local/bin).
+   - macOS: unzip lume-v2.0.0-macos.zip and move Lume.app into ~/Applications (or /Applications).
+   - Windows: extract lume-v2.0.0-windows-x64.zip to $env:LOCALAPPDATA\Lume and run powershell -ExecutionPolicy Bypass -File desktop\windows\install-windows-shortcut.ps1.
+5. Run a quick verification check (lume-gui --self-test or Launch Lume) and open the Lume desktop app for me.
+```
 
 ---
 
@@ -57,45 +96,6 @@ Lume 2.0 replaces the Python/Tkinter desktop runtime on Linux and Ubuntu with co
 <p align="center">
   <img src="assets/screenshots/lume-mobile-pair.png" alt="Lume 2.0 Light Mobile Reader and 5-Band Touch Equalizer on iPhone and Android" width="92%" />
 </p>
-
----
-
-## Building From Source (C++20 & Optional CUDA)
-
-```bash
-# Configure and compile native C++20 binaries (auto-enables CUDA if nvcc is installed)
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j"$(nproc)"
-
-# Run C++20 & unified CUDA/AVX2 kernel unit suite and GUI self-test
-ctest --test-dir build --output-on-failure -V
-./build/lume-gui --self-test
-./build/lume --gpu-info
-
-# Install desktop launchers, Hicolor GEM icons, and ~/bin entrypoints
-bash desktop/linux/install-desktop-shortcut.sh
-```
-
-To force CPU-only AVX2 compilation on a host with `nvcc` installed, pass `-DLUME_ENABLE_CUDA=OFF` to `cmake`.
-
----
-
-## Cross-Platform Quick Start
-
-| Platform | Package / Entrypoint | How to Install & Run |
-|----------|----------------------|----------------------|
-| **Ubuntu / Debian** | [`lume_2.0.0_amd64.deb`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume_2.0.0_amd64.deb) | Run `sudo apt install ./lume_2.0.0_amd64.deb` (or build via `bash desktop/linux/build-deb.sh`), then launch **Lume** from the Ubuntu app grid/dock or run `lume-gui`. Zero Python runtime required. |
-| **Linux (`x86_64`)** | [`lume-v2.0.0-linux-x86_64.tar.gz`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-linux-x86_64.tar.gz) | Extract and run `./bin/lume-gui` or `bash desktop/linux/install-desktop-shortcut.sh`. |
-| **Windows 10 / 11** | [`lume-v2.0.0-windows-x64.zip`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-windows-x64.zip) | Build with CMake + MSVC/MinGW or double-click `Launch Lume.bat` (auto-falls back to zero-dependency `LumeDesktop.ps1`); run `install-windows-shortcut.ps1` to pin **Lume**. |
-| **macOS (13+)** | [`lume-v2.0.0-macos.zip`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-macos.zip) | Unzip and open **`Lume.app`** or build native binaries via `cmake -S . -B build`. |
-| **Android (8.0+)** | [`Lume-v2.0.0-android.apk`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/Lume-v2.0.0-android.apk) | Install `Lume-v2.0.0-android.apk` (`research.nuclide.lume`, zero `INTERNET` permission, native `TextToSpeech` bridge, OPF-ordered EPUB picker, and `Share -> Lume` support). |
-| **iPhone / iOS (17+)** | [`lume-v2.0.0-ios-xcode.zip`](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-ios-xcode.zip) | Open `apple/Lume.xcodeproj` in Xcode 16+ (`AVSpeechSynthesizer` background audio) or add `web/index.html` to the Home Screen. |
-
-Build all six release packages and `dist/SHA256SUMS.txt` reproducibly from source:
-
-```bash
-python3 desktop/build_packages.py
-```
 
 ---
 
@@ -155,6 +155,26 @@ lume -v zoe -p -5Hz --eq "2,-1,0,2,4" -e whisper_asmr --save-profile midnight_zo
 lume -v helen -p -2Hz -e fireside --tune-voice
 lume -v helen --set-default
 ```
+
+---
+
+## Building From Source (C++20 & Optional CUDA)
+
+```bash
+# Configure and compile native C++20 binaries (auto-enables CUDA if nvcc is installed)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+
+# Run C++20 & unified CUDA/AVX2 kernel unit suite and GUI self-test
+ctest --test-dir build --output-on-failure -V
+./build/lume-gui --self-test
+./build/lume --gpu-info
+
+# Build all 6 cross-platform release packages + dist/SHA256SUMS.txt
+python3 desktop/build_packages.py
+```
+
+To force CPU-only AVX2 compilation on a host with `nvcc` installed, pass `-DLUME_ENABLE_CUDA=OFF` to `cmake`.
 
 ---
 
