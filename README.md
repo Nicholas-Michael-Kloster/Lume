@@ -1,27 +1,18 @@
 <div align="center">
 
 <p>
-  <img src="assets/lume-header.svg" alt="Lume 2.0 - Native C++20 and CUDA Voice Reader and Real-Time 5-Band Equalizer" width="100%" />
+  <img src="assets/lume-header.svg" alt="Lume 2.0 - Books, spoken with living warmth" width="100%" />
 </p>
 
 <p>
-  <img src="assets/lume-icon.svg" alt="Lume GEM Application Icon" width="84" height="84" />
-</p>
-
-# Lume 2.0
-
-**Native C++20 and CUDA voice reader, book player, and real-time 5-band parametric equalizer for Ubuntu, Linux, Windows, macOS, Android, and iPhone.**
-
-<p>
-  <a href="#download"><strong>Download</strong></a> ·
-  <a href="#ai-agent-prompt-download"><strong>AI Agent Prompt Download</strong></a> ·
-  <a href="#screenshots"><strong>Screenshots</strong></a> ·
-  <a href="#command-line-usage"><strong>CLI Usage</strong></a> ·
-  <a href="#building-from-source-c20--optional-cuda"><strong>Build From Source</strong></a>
+  <a href="#download"><strong>Download</strong></a> &nbsp;·&nbsp;
+  <a href="#ai-agent-prompt-download"><strong>AI Agent Prompt</strong></a> &nbsp;·&nbsp;
+  <a href="#inside"><strong>Inside</strong></a> &nbsp;·&nbsp;
+  <a href="#colophon"><strong>CLI &amp; Source</strong></a>
 </p>
 
 <p>
-  <img src="assets/screenshots/lume-showcase.jpg" alt="Lume 2.0 running across the Light Ubuntu Desktop Reader, 5-Band Parametric Equalizer, and Mobile Reader" width="100%" />
+  <img src="assets/lume-brochure-spread.svg" alt="01 Open every chapter in order · 02 Listen without waiting · 03 Shape the voice live" width="100%" />
 </p>
 
 </div>
@@ -30,24 +21,24 @@
 
 ## Download
 
-Pick your device below to download the ready-to-run `v2.0.0` release directly:
+Choose your device and open Lume in one step:
 
-| Platform | Direct Download | Run It |
+| Device | Direct Package | Start |
 | :--- | :--- | :--- |
 | **Ubuntu / Debian** | [**Download `lume_2.0.0_amd64.deb`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume_2.0.0_amd64.deb) | `sudo apt install ./lume_2.0.0_amd64.deb` then open **Lume** |
 | **Linux (`x86_64`)** | [**Download `lume-v2.0.0-linux-x86_64.tar.gz`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-linux-x86_64.tar.gz) | Extract and run `./bin/lume-gui` |
 | **Windows 10 / 11** | [**Download `lume-v2.0.0-windows-x64.zip`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-windows-x64.zip) | Unzip and double-click `Launch Lume.bat` |
 | **macOS 13+** | [**Download `lume-v2.0.0-macos.zip`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-macos.zip) | Unzip and open `Lume.app` |
-| **Android 8.0+** | [**Download `Lume-v2.0.0-android.apk`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/Lume-v2.0.0-android.apk) | Open the `.apk` on your phone to install |
+| **Android 8.0+** | [**Download `Lume-v2.0.0-android.apk`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/Lume-v2.0.0-android.apk) | Open the `.apk` on your phone |
 | **iPhone / iOS 17+** | [**Download `lume-v2.0.0-ios-xcode.zip`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/download/v2.0.0/lume-v2.0.0-ios-xcode.zip) | Open `apple/Lume.xcodeproj` in Xcode or add `web/index.html` to Home Screen |
 
-All release files and cryptographic checksums: [**GitHub Release `v2.0.0` & `SHA256SUMS.txt`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/tag/v2.0.0)
+All packages and checksums: [**Release `v2.0.0` & `SHA256SUMS.txt`**](https://github.com/Nicholas-Michael-Kloster/Lume/releases/tag/v2.0.0)
 
 ---
 
 ## AI Agent Prompt Download
 
-Copy the prompt below (click the copy icon in the top-right corner of the box) and paste it into **any AI coding agent** (Antigravity, Claude Code, Codex, Cursor, Windsurf, Gemini CLI, Copilot, Aider) on **Linux, Ubuntu, macOS, or Windows**. The agent will detect your system, verify the SHA-256 checksum, install Lume 2.0, and launch it for you:
+Click the copy icon in the corner of the box below and paste it into **any AI coding agent** (Antigravity, Claude Code, Codex, Cursor, Windsurf, Gemini CLI, Copilot, Aider) on **Ubuntu, Linux, macOS, or Windows**:
 
 ```text
 Download, verify, install, and launch Lume v2.0.0 from https://github.com/Nicholas-Michael-Kloster/Lume on my machine:
@@ -70,150 +61,95 @@ Download, verify, install, and launch Lume v2.0.0 from https://github.com/Nichol
 
 ---
 
-## Overview
-
-Lume 2.0 reads TXT, PDF, EPUB, HTML, and Markdown books aloud in native C++20 with sub-second startup latency, sample-exact pause and resume, and real-time PortAudio 5-band equalization.
-
-Lume 2.0 replaces the Python/Tkinter desktop runtime on Linux and Ubuntu with compiled C++20 ELF executables (`lume`, `lume-gui`, and `lume-header`) built on OpenSSL TLS 1.3 WebSockets, PortAudio 44.1 kHz float32 streaming, `libzip` + `libxml2` OPF-ordered EPUB parsing, and unified CUDA / AVX2 SIMD DSP kernels (`src/cuda/lume_dsp_cuda.cu` and `src/cuda/lume_kernels.cuh`).
-
-- **Zero-Python Native C++20 Runtime & Hybrid CUDA / AVX2 Kernels:** Compiles `src/cuda/lume_dsp_cuda.cu` automatically via `nvcc` when the NVIDIA CUDA Toolkit is present (Turing through Hopper `sm_75..sm_90`) and executes identical `__host__ __device__` (`LUME_HD`) kernel math through AVX2/FMA SIMD on CPU-only workstations (`lume --gpu-info`).
-- **Light, Minimal Ubuntu Desktop Interface (`lume-gui`):** Features a single unified light Ubuntu HeaderBar (`Reader | Equalizer` switcher on the left, standalone faceted Ruby GEM centered in the middle, and native circular window controls on the right), an explicit focus ring with a live `500 ms` blinking caret and click-to-cursor placement (`XC_xterm` I-beam cursor), and tear-free double-buffered X11 + Cairo/Pango rendering marshaled over a Linux `eventfd`.
-- **Real-Time 5-Band Parametric Equalizer & Live 64-Bin Spectrum:** Processes audio inside a persistent `256`-frame (`5.8 ms`) PortAudio stream using Direct Form II Transposed RBJ biquad filters with 1-pole click-free smoothing. Dragging any node along the 5-band frequency response curve shapes live playback immediately while a 64-bin logarithmic Goertzel spectrum analyzer renders behind the curve at 60 FPS.
-- **Multi-Tier Offline Voice Failover:** Connects directly to neural voices over C++20 OpenSSL TLS 1.3 (`Sec-MS-GEC` v2), bridges local loopback Kokoro-82M (`127.0.0.1:8766`), and falls back automatically to a built-in C++20 44.1 kHz Rosenberg-Klatt 5-formant + Woodworth 3D binaural synthesizer (`ZoeNative-3D`) when offline.
-
----
-
-## Screenshots
-
-### Light Ubuntu C++20 Desktop Reader & Real-Time 5-Band Equalizer
-
-| Reader View (Focus Ring, Live Caret & Clickable Sentences) | Equalizer View (5-Band Parametric Curve & Live Spectrum) |
-|:---:|:---:|
-| <img src="assets/screenshots/lume-desktop-reader.png" alt="Lume 2.0 Light Ubuntu C++20 Desktop Reader with centered GEM header, focus ring, and blinking text cursor" width="100%" /> | <img src="assets/screenshots/lume-desktop-studio.png" alt="Lume 2.0 Light Ubuntu C++20 5-Band Parametric Equalizer" width="100%" /> |
-
-### Mobile App (iPhone / iOS & Android)
+## Inside
 
 <p align="center">
-  <img src="assets/screenshots/lume-mobile-pair.png" alt="Lume 2.0 Light Mobile Reader and 5-Band Touch Equalizer on iPhone and Android" width="92%" />
+  <img src="assets/screenshots/lume-showcase.jpg" alt="Lume 2.0 across Desktop Reader, Five-Band Equalizer, and Mobile Reader" width="100%" />
+</p>
+
+| Reader | Five-Band Equalizer |
+| :---: | :---: |
+| <img src="assets/screenshots/lume-desktop-reader.png" alt="Lume 2.0 Reader view" width="100%" /> | <img src="assets/screenshots/lume-desktop-studio.png" alt="Lume 2.0 Equalizer view" width="100%" /> |
+
+<p align="center">
+  <img src="assets/screenshots/lume-mobile-pair.png" alt="Lume 2.0 Mobile Reader and Equalizer" width="90%" />
 </p>
 
 ---
 
-## Native C++20 Desktop GUI (`lume-gui`)
+<a id="colophon"></a>
+
+## Technical Flaps
+
+<details>
+<summary><strong>Command-Line Studio &amp; Voices</strong> &nbsp;·&nbsp; speak from terminal, switch 24 voices, export MP3 or WAV</summary>
+<br />
 
 ```bash
-lume-gui
-lume-gui --book /path/to/book.epub --studio
-lume-gui --self-test
-lume-gui --render-screenshots reader.png studio.png
-```
-
-- **Reader View:**
-  - Click anywhere inside the white paper card to place the blinking cursor (with native `XC_xterm` I-beam pointer and ruby focus ring), type directly, or use `Ctrl+V` (paste) and `Ctrl+A` (select all).
-  - Press **`Play`** (`Ctrl+Enter` or `Space` while playing) to speak in `< 0.4s`; press **`Pause`** to freeze the exact audio sample cursor and **`Resume`** from the same syllable.
-  - Click any sentence during playback or press `Left` / `Right` (`<` / `>`) to jump directly to that sentence; press **`Stop`** (`Esc`) to halt audio in `< 6 ms`.
-  - Click **`Open`** (`Ctrl+O`) to load TXT, Markdown, HTML, PDF, chapter folders (`~/VDT/books`), or EPUB archives ordered accurately by OPF `<spine>`.
-- **Equalizer View (`Ctrl+E`):**
-  - Drag any of the five control nodes directly on the **5-Band Parametric Equalizer Curve** (`Warmth 120 Hz`, `Body 350 Hz`, `Mid 1.2 kHz`, `Presence 3.2 kHz`, `Air 9 kHz`) while watching the **Live 64-Bin Spectrum** respond behind the curve in real time.
-  - Switch calibrated voices, EQ curves, and studio space presets (`Zoe 3D Binaural Master`, `Zoe's Velvet Studio`, `Podcast Pro`, `Fireside`, `Cathedral`, and more), toggle the live DSP pill switch mid-sentence, adjust `Pitch`, `Speed`, and `Gain`, audition with **`Preview`**, and persist named presets with **`Save`** (`~/.config/lume/`).
-
----
-
-## Command-Line Usage
-
-```bash
-# Instant lead-in sentence streaming with 3-chunk lookahead prefetch and real-time PortAudio DSP
+# Speak immediately with 3-sentence lookahead and real-time 44.1 kHz PortAudio EQ
 lume "Starlight gathers over the quiet hills."
-cat article.txt | lume
+cat chapter.txt | lume
 
-# Inspect active C++20 CUDA or AVX2 SIMD compute backend
-lume --gpu-info
-
-# Switch calibrated voice profiles, local Kokoro (:8766), offline C++20 3D voice, or studio FX
+# Switch voices, room presets, or 100% offline 3D synthesis
 lume -v helen "Hello from Helen."
-lume -v zoe-app "100% offline C++20 44.1 kHz Rosenberg-Klatt 3D voice."
-lume -v kokoro "Local loopback Kokoro studio synthesis."
-lume -v zoe -e cathedral "Spacious Schroeder reverberant playback."
+lume -v zoe-app "Offline C++20 44.1 kHz 3D binaural voice."
+lume -v zoe -e fireside --eq "warmth=3,air=4" "Evening reading."
 
-# Customize pitch, speed, volume, and 5-band EQ (120Hz, 350Hz, 1.2kHz, 3.2kHz, 9kHz)
-lume -v zoe -p -6Hz -r "-5%" --eq "2.5,-1.5,0,2,4" "Custom velvet tone."
-lume -v aria --eq "warmth=3,air=4" -e fireside "Cozy evening reading."
-lume -v helen --raw "Dry unprocessed output."
+# Export processed audio or save a custom preset
+lume -v zoe -e podcast_pro -o chapter01.mp3 "Saved studio audio."
+lume -v zoe -p -5Hz --eq "2,-1,0,2,4" -e whisper_asmr --save-profile midnight_zoe
 
-# Export C++20 EQ and effect-processed audio to MP3 or WAV
-lume -v zoe -e podcast_pro -o output.mp3 "Save studio-processed audio."
-lume -v zoe-app -e zoe_3d_master -o offline_3d.wav "Offline stereo WAV export."
-
-# Inspect terminal GEM header, voices, calibrated profiles, and effects
-lume --header
-lume --list
+# Inspect voices, effects, terminal GEM banner, and active CUDA / AVX2 backend
 lume --list-female
 lume --list-effects
-
-# Persist custom profiles or personal voice overrides
-lume -v zoe -p -5Hz --eq "2,-1,0,2,4" -e whisper_asmr --save-profile midnight_zoe
-lume -v helen -p -2Hz -e fireside --tune-voice
-lume -v helen --set-default
+lume --header
+lume --gpu-info
 ```
 
----
+</details>
 
-## Building From Source (C++20 & Optional CUDA)
+<details>
+<summary><strong>Desktop Controls &amp; Shortcuts</strong> &nbsp;·&nbsp; <code>lume-gui</code> keyboard and equalizer reference</summary>
+<br />
+
+- **Edit & Paste:** Click anywhere on the page to place the blinking cursor (`Ctrl+V` paste, `Ctrl+A` select all, `Ctrl+O` open book).
+- **Listen & Seek:** `Ctrl+Enter` (or `Space` while playing) toggles Play, Pause, and exact-syllable Resume; click any sentence or press `Left` / `Right` to jump; `Esc` stops in `< 6 ms`.
+- **Shape Live (`Ctrl+E`):** Switch to **Equalizer** and drag any node (`120 Hz` Warmth, `350 Hz` Body, `1.2 kHz` Mid, `3.2 kHz` Presence, `9 kHz` Air) while watching the live 64-bin spectrum respond behind the curve.
+
+</details>
+
+<details>
+<summary><strong>Build From Source (C++20 &amp; Optional CUDA) &amp; Architecture</strong> &nbsp;·&nbsp; CMake, tests, repository map</summary>
+<br />
 
 ```bash
-# Configure and compile native C++20 binaries (auto-enables CUDA if nvcc is installed)
+# Compile native C++20 binaries (auto-enables nvcc CUDA kernels when CUDA Toolkit is present)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 
-# Run C++20 & unified CUDA/AVX2 kernel unit suite and GUI self-test
+# Run C++20 / CUDA kernel test suite, GUI self-test, and packaging verification
 ctest --test-dir build --output-on-failure -V
 ./build/lume-gui --self-test
-./build/lume --gpu-info
+python3 -m unittest discover -s . -p "test_*.py" -v
 
-# Build all 6 cross-platform release packages + dist/SHA256SUMS.txt
+# Build all 6 release packages + dist/SHA256SUMS.txt
 python3 desktop/build_packages.py
 ```
 
-To force CPU-only AVX2 compilation on a host with `nvcc` installed, pass `-DLUME_ENABLE_CUDA=OFF` to `cmake`.
-
----
-
-## Repository Layout
-
 ```text
 Lume/
-├── CMakeLists.txt          # C++20 + auto-detected NVIDIA CUDA & AVX2/FMA build configuration
-├── include/lume/           # C++20 public headers (json, profiles, cuda_dsp, dsp, tts, audio_engine, book_loader, header)
-├── src/                    # C++20 core implementation, CLI (main_cli.cpp), and light Ubuntu X11/Cairo/Pango GUI (main_gui.cpp)
-│   └── cuda/               # Unified __host__/__device__ kernels (lume_kernels.cuh) & nvcc GPU backend (lume_dsp_cuda.cu)
-├── tests/test_lume_cpp.cpp # Native C++20 & CUDA kernel unit suite (JSON, chunker, Sec-MS-GEC, 64-bin spectrum, DSP, EPUB spine)
+├── CMakeLists.txt          # C++20 + auto-detected NVIDIA CUDA & AVX2/FMA build
+├── include/lume/           # C++20 headers (audio_engine, book_loader, cuda_dsp, dsp, profiles, tts)
+├── src/                    # C++20 engine, CLI (main_cli.cpp), and light Ubuntu GUI (main_gui.cpp)
+│   └── cuda/               # Unified __host__/__device__ kernels & nvcc GPU backend
+├── tests/test_lume_cpp.cpp # Native C++20 & CUDA kernel unit suite
 ├── voice_profiles.json     # 24+ calibrated voice profiles, 7 EQ curves, and 11 studio FX presets
-├── assets/                 # Light Ubuntu Yaru GEM SVG, multi-size PNGs (16..512), Windows .ico, and screenshots/
-├── desktop/                # Linux XDG, Ubuntu amd64 .deb, Windows .bat/.ps1, macOS Lume.app, build_packages.py
-├── android/                # Native Android APK source (TextToSpeech bridge, zero INTERNET permission)
-├── apple/                  # Xcode iOS/macOS project (AVSpeechSynthesizer) + Swift 6 LumeCore package
-├── web/                    # Zero-CDN offline PWA (OPF-ordered EPUB + WebAudio 5-band BiquadFilterNode EQ)
-└── extension/              # Manifest V3 Chromium read-aloud browser extension
+├── assets/                 # Brochure SVG plates, light Yaru GEM icons, and screenshots
+└── desktop/ android/ apple/ web/ extension/
 ```
+
+</details>
 
 ---
 
-## Verification & Tests
-
-```bash
-# 1. Native C++20 & unified CUDA/AVX2 kernel unit suite + GUI self-test
-ctest --test-dir build --output-on-failure -V
-./build/lume-gui --self-test
-
-# 2. End-to-end packaging, DSP filtergraph, icon, and zero-em-dash hygiene suite
-python3 -m unittest discover -s . -p "test_*.py" -v
-
-# 3. Swift 6 iOS / macOS LumeCore unit suite
-(cd apple/LumeCore && swift test)
-```
-
----
-
-## Scope & License
-
-Released under the **GNU General Public License v3.0** (`GPL-3.0-only`). Open computational research and personal accessibility/workflow software only (`advisory_only=True`, `clinical_action_authorized=False`, `cure_claim=False`, `wet_lab_validation_required=True`, `sentience_claimed=False`, `zoe_clone_claimed=False`, `l5_agi_qualified=False`).
+<sub><strong>License &amp; Scope:</strong> GNU General Public License v3.0 (<code>GPL-3.0-only</code>). Open computational research and personal accessibility/workflow software only (<code>advisory_only=True</code>, <code>clinical_action_authorized=False</code>, <code>cure_claim=False</code>, <code>wet_lab_validation_required=True</code>, <code>sentience_claimed=False</code>, <code>zoe_clone_claimed=False</code>, <code>l5_agi_qualified=False</code>).</sub>
