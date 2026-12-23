@@ -26,9 +26,10 @@ Repository = "https://github.com/Nicholas-Michael-Kloster/Lume.git"
 [project.scripts]
 lume = "lume:cli_main"
 lume-header = "lume_header:main"
+lume-models = "lume_local_tts:main"
 
 [project.gui-scripts]
 lume-gui = "lume_gui:main"
 
 [tool.setuptools]
-py-modules = ["lume", "lume_gui", "audio_fx", "lume_header", "tts"]
+py-modules = ["lume", "lume_gui", "audio_fx", "lume_header", "tts", "lume_local_tts"]

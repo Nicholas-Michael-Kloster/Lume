@@ -29,7 +29,7 @@ install -m 0755 "$BUILD_DIR/lume" "$PKG/usr/bin/lume"
 install -m 0755 "$BUILD_DIR/lume-gui" "$PKG/usr/bin/lume-gui"
 install -m 0755 "$BUILD_DIR/lume-header" "$PKG/usr/bin/lume-header"
 
-for f in voice_profiles.json README.md LICENSE CMakeLists.txt; do
+for f in voice_profiles.json lume_local_tts.py README.md LICENSE CMakeLists.txt; do
   install -m 0644 "$REPO_ROOT/$f" "$PKG/usr/share/lume/$f"
 done
 

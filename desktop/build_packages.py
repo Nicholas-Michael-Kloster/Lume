@@ -23,6 +23,7 @@ CORE_FILES = (
     "lume_gui.py",
     "audio_fx.py",
     "lume_header.py",
+    "lume_local_tts.py",
     "tts.py",
     "pyproject.toml",
     "requirements.txt",

@@ -53,6 +53,9 @@ void print_usage(const lume::ProfileStore& store) {
         << "  --raw                    Bypass voice fine-tuning, 5-band EQ, and studio FX\n"
         << "  -o, --output FILE        Save processed audio to MP3 or WAV instead of playing\n"
         << "  -l, --list               List all available voices\n"
+        << "  --list-local             List all open-weight local voices (Kokoro, Pocket, Chatterbox, Qwen3, Orpheus)\n"
+        << "  --models                 Show local open-weight model status and storage path\n"
+        << "  --download-models [FAM]  Download open-weight local models (all, kokoro, pocket, chatterbox, qwen3, orpheus, refs)\n"
         << "  --list-female            List all calibrated female voice profiles & 5-band EQ\n"
         << "  --list-effects           List all studio effect presets, EQ curves, and custom profiles\n"
         << "  --gpu-info               Show active C++20 CUDA / AVX2 SIMD compute backend\n"
@@ -130,6 +133,9 @@ int main(int argc, char** argv) {
 
         bool raw_mode = false;
         bool list_all = false;
+        bool list_local = false;
+        bool show_models = false;
+        std::optional<std::string> download_models_arg;
         bool list_female = false;
         bool list_effects = false;
         bool gpu_info = false;
@@ -189,6 +195,16 @@ int main(int argc, char** argv) {
                 output_arg = need_val("-o/--output");
             } else if (a == "-l" || a == "--list") {
                 list_all = true;
+            } else if (a == "--list-local") {
+                list_local = true;
+            } else if (a == "--models") {
+                show_models = true;
+            } else if (a == "--download-models") {
+                if (i + 1 < argc && argv[i + 1][0] != '-') {
+                    download_models_arg = argv[++i];
+                } else {
+                    download_models_arg = "all";
+                }
             } else if (a == "--list-female") {
                 list_female = true;
             } else if (a == "--list-effects") {
@@ -240,6 +256,24 @@ int main(int argc, char** argv) {
                 std::cout << "  GPU Device Name    : " << info.device_name << "\n";
             }
             return 0;
+        }
+
+        if (show_models) {
+            return lume::run_local_model_hub_command({"status"});
+        }
+
+        if (list_local) {
+            return lume::run_local_model_hub_command({"list-voices"});
+        }
+
+        if (download_models_arg) {
+            std::vector<std::string> hub_args{"download"};
+            std::stringstream ss(*download_models_arg);
+            std::string tok;
+            while (std::getline(ss, tok, ',')) {
+                if (!tok.empty()) hub_args.push_back(tok);
+            }
+            return lume::run_local_model_hub_command(hub_args);
         }
 
         if (list_all) {

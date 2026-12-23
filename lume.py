@@ -10,6 +10,7 @@ import sys
 
 import audio_fx
 import lume_header
+import lume_local_tts as _local_tts
 import tts as _tts
 
 _STORE = audio_fx.ProfileStore()
@@ -111,7 +112,7 @@ async def resolve_voice(
         return shortcuts[low], None
     if name in shortcuts:
         return shortcuts[name], None
-    if name in _tts.NATIVE_VOICE_IDS or "Neural" in name:
+    if name in _tts.NATIVE_VOICE_IDS or _local_tts.is_local_model_voice(name) or "Neural" in name:
         return name, None
 
     all_voices = await _tts.list_voices()
@@ -202,6 +203,18 @@ async def main() -> None:
     p.add_argument("-o", "--output", metavar="FILE", help="Save to MP3 or WAV instead of playing")
     p.add_argument("-l", "--list", action="store_true", help="List all available voices")
     p.add_argument(
+        "--list-local", action="store_true",
+        help="List all open-weight local voices (Kokoro-82M + blends, Pocket TTS, Chatterbox, Qwen3-TTS, Orpheus)",
+    )
+    p.add_argument(
+        "--models", action="store_true",
+        help="Show local open-weight TTS model download status and storage directory",
+    )
+    p.add_argument(
+        "--download-models", nargs="?", const="all", metavar="FAMILY",
+        help="Download open-weight local TTS models (all, kokoro, pocket, chatterbox, qwen3, orpheus, refs)",
+    )
+    p.add_argument(
         "--list-female", action="store_true",
         help="List all 24 fine-tuned female English voice profiles",
     )
@@ -237,6 +250,19 @@ async def main() -> None:
             lume_header.print_header(
                 voice_line=f"Default Voice: {store.default_voice} · FX: {pref.get('effect', 'zoe_velvet')}"
             )
+
+    if args.models:
+        _local_tts.main(["status"])
+        return
+
+    if args.download_models:
+        fams = [f.strip() for f in args.download_models.split(",") if f.strip()]
+        _local_tts.main(["download", *fams])
+        return
+
+    if args.list_local:
+        _local_tts.main(["list-voices"])
+        return
 
     if args.list:
         voices = await _tts.list_voices()

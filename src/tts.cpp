@@ -881,7 +881,129 @@ std::string to_lower_str(std::string_view sv) {
     return out;
 }
 
+std::filesystem::path find_local_tts_script() {
+    if (const char* env_p = std::getenv("LUME_LOCAL_TTS_SCRIPT"); env_p && *env_p) {
+        std::filesystem::path p(env_p);
+        if (std::filesystem::is_regular_file(p)) return p;
+    }
+    std::vector<std::filesystem::path> candidates;
+#if defined(__linux__)
+    std::error_code ec;
+    auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && exe.has_parent_path()) {
+        auto dir = exe.parent_path();
+        candidates.push_back(dir / "lume_local_tts.py");
+        candidates.push_back(dir.parent_path() / "lume_local_tts.py");
+        candidates.push_back(dir.parent_path() / "share" / "lume" / "lume_local_tts.py");
+    }
+#endif
+    candidates.push_back(std::filesystem::current_path() / "lume_local_tts.py");
+    candidates.push_back("/usr/share/lume/lume_local_tts.py");
+    candidates.push_back("/home/cowboy/research/Lume/lume_local_tts.py");
+    for (const auto& cand : candidates) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(cand, ec)) return cand;
+    }
+    return {};
+}
+
+std::string find_local_tts_python() {
+    std::vector<std::string> candidates;
+    if (const char* env_py = std::getenv("LUME_TTS_PYTHON"); env_py && *env_py) {
+        candidates.emplace_back(env_py);
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        candidates.push_back(std::string(home) + "/.local/share/lume/venv/bin/python");
+        candidates.push_back(std::string(home) + "/security-tools/bin/python3");
+    }
+    candidates.emplace_back("python3");
+    for (const auto& cand : candidates) {
+        if (cand == "python3") return cand;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(cand, ec)) return cand;
+    }
+    return "python3";
+}
+
+bool synthesize_via_open_weight_local(
+    std::string_view text,
+    std::string_view voice_id,
+    int rate_pct,
+    int pitch_hz,
+    int volume_pct,
+    StereoBuffer& out) {
+    out.samples.clear();
+    auto script = find_local_tts_script();
+    if (script.empty()) return false;
+    std::string py = find_local_tts_python();
+    std::vector<uint8_t> wav_bytes;
+    std::vector<std::string> argv{
+        py,
+        script.string(),
+        "speak",
+        "--voice", std::string(voice_id),
+        "--text", std::string(text),
+        "--rate", std::to_string(rate_pct),
+        "--pitch", std::to_string(pitch_hz),
+        "--volume", std::to_string(volume_pct),
+        "--stdout-wav",
+    };
+    if (!run_process_pipe(argv, nullptr, 0, wav_bytes) || wav_bytes.size() < 44) {
+        return false;
+    }
+    StereoBuffer decoded;
+    if (!decode_wav_bytes(wav_bytes.data(), wav_bytes.size(), decoded)) {
+        return false;
+    }
+    out = resample_stereo_linear(decoded, kStudioSampleRate);
+    return !out.empty();
+}
+
 }  // namespace
+
+bool is_open_weight_local_voice(std::string_view voice_id) noexcept {
+    auto starts = [voice_id](std::string_view pref) {
+        if (voice_id.size() < pref.size()) return false;
+        for (size_t i = 0; i < pref.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(voice_id[i])) != pref[i]) return false;
+        }
+        return true;
+    };
+    return starts("kokoro:") || starts("pocket:") || starts("chatterbox:") ||
+           starts("qwen3:") || starts("orpheus:");
+}
+
+int run_local_model_hub_command(const std::vector<std::string>& args) {
+    auto script = find_local_tts_script();
+    if (script.empty()) {
+        std::fprintf(stderr, "lume: lume_local_tts.py was not found.\n");
+        return 1;
+    }
+#if defined(__linux__) || defined(__APPLE__)
+    std::string py = find_local_tts_python();
+    std::vector<std::string> full_argv;
+    full_argv.push_back(py);
+    full_argv.push_back(script.string());
+    full_argv.insert(full_argv.end(), args.begin(), args.end());
+
+    pid_t pid = ::fork();
+    if (pid < 0) return 1;
+    if (pid == 0) {
+        std::vector<char*> c_args;
+        c_args.reserve(full_argv.size() + 1);
+        for (const auto& s : full_argv) c_args.push_back(const_cast<char*>(s.c_str()));
+        c_args.push_back(nullptr);
+        ::execvp(c_args[0], c_args.data());
+        _exit(127);
+    }
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+#else
+    (void)args;
+    return 1;
+#endif
+}
 
 std::string generate_sec_ms_gec_v2(double unix_timestamp_sec) {
     double ticks = unix_timestamp_sec + kWinEpoch;
@@ -914,18 +1036,39 @@ std::vector<VoiceInfo> list_available_voices() {
         {"KokoroLocal-3D", "Kokoro Local Studio (:8766 3D)", "Female", "en-US", true},
     };
 
-    // Always expose all 24+ calibrated neural voices immediately even offline
+    // Always expose all calibrated open-weight local & neural voices immediately even offline
     ProfileStore store;
     for (const auto& [vid, prof] : store.list_female_profiles()) {
         if (vid == "ZoeNatasha-3D" || vid == "ZoeNative-3D" || vid == "ZoeNative-Mono") continue;
         std::string loc = "en-US";
-        auto d1 = vid.find('-');
-        if (d1 != std::string::npos) {
-            auto d2 = vid.find('-', d1 + 1);
-            if (d2 != std::string::npos) loc = vid.substr(0, d2);
+        const bool is_local = is_open_weight_local_voice(vid);
+        if (is_local) {
+            if (vid.find("bf_") != std::string::npos || vid.find("bm_") != std::string::npos) {
+                loc = "en-GB";
+            }
+        } else {
+            auto d1 = vid.find('-');
+            if (d1 != std::string::npos) {
+                auto d2 = vid.find('-', d1 + 1);
+                if (d2 != std::string::npos) loc = vid.substr(0, d2);
+            }
         }
         std::string friendly = prof.display_name.empty() ? vid : prof.display_name;
-        out.push_back(VoiceInfo{vid, friendly, "Female", loc, false});
+        out.push_back(VoiceInfo{vid, friendly, "Female", loc, is_local});
+    }
+    const std::array<VoiceInfo, 9> kExtraOpenWeight{{
+        {"kokoro:lume_baritone", "Lume Baritone (Kokoro Blend)", "Male", "en-GB", true},
+        {"kokoro:am_michael", "Michael (Kokoro-82M US)", "Male", "en-US", true},
+        {"kokoro:bm_george", "George (Kokoro-82M UK)", "Male", "en-GB", true},
+        {"pocket:marius", "Marius (Kyutai Pocket TTS)", "Male", "en-US", true},
+        {"pocket:george", "George (Kyutai Pocket v3)", "Male", "en-GB", true},
+        {"qwen3:ryan", "Ryan (Qwen3-TTS 0.6B)", "Male", "en-US", true},
+        {"qwen3:aiden", "Aiden (Qwen3-TTS 0.6B)", "Male", "en-US", true},
+        {"orpheus:leo", "Leo (Orpheus 3B GGUF)", "Male", "en-US", true},
+        {"orpheus:dan", "Dan (Orpheus 3B GGUF)", "Male", "en-US", true},
+    }};
+    for (const auto& ov : kExtraOpenWeight) {
+        out.push_back(ov);
     }
     const std::array<std::pair<const char*, const char*>, 6> kMales{{
         {"en-US-AndrewNeural", "Alex"},
@@ -952,7 +1095,16 @@ std::optional<ResolvedVoice> resolve_voice_name(
     auto shortcuts = store.get_voice_shortcuts();
     std::string low = to_lower_str(name);
     if (low == "kokoro") {
-        return ResolvedVoice{"KokoroLocal-3D", std::nullopt};
+        return ResolvedVoice{"kokoro:lume_velvet", std::nullopt};
+    }
+    if (low == "pocket") {
+        return ResolvedVoice{"pocket:alba", std::nullopt};
+    }
+    if (low == "qwen3") {
+        return ResolvedVoice{"qwen3:serena", std::nullopt};
+    }
+    if (low == "orpheus") {
+        return ResolvedVoice{"orpheus:tara", std::nullopt};
     }
     auto it = shortcuts.find(low);
     if (it != shortcuts.end()) {
@@ -960,6 +1112,7 @@ std::optional<ResolvedVoice> resolve_voice_name(
     }
     if (name == "ZoeNatasha-3D" || name == "ZoeNative-3D" ||
         name == "ZoeNative-Mono" || name == "KokoroLocal-3D" ||
+        is_open_weight_local_voice(name) ||
         name.find("Neural") != std::string_view::npos) {
         return ResolvedVoice{std::string(name), std::nullopt};
     }
@@ -1017,9 +1170,19 @@ StereoBuffer synthesize_chunk_stereo(
             voice_id == "ZoeNative-3D");
     }
 
+    if (is_open_weight_local_voice(voice_id)) {
+        StereoBuffer local_ow;
+        if (synthesize_via_open_weight_local(text, voice_id, rate_pct, pitch_hz, volume_pct, local_ow)) {
+            return local_ow;
+        }
+    }
+
     if (voice_id == "KokoroLocal-3D") {
         StereoBuffer kokoro;
         if (synthesize_via_kokoro_8766(text, kokoro)) {
+            return kokoro;
+        }
+        if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, kokoro)) {
             return kokoro;
         }
     }
@@ -1042,9 +1205,12 @@ StereoBuffer synthesize_chunk_stereo(
         }
     }
 
-    // Automatic offline failover tier 1: Local Kokoro :8766 loopback studio
+    // Automatic offline failover tier 1: Local Kokoro :8766 loopback studio or local Kokoro ONNX
     StereoBuffer kokoro_fallback;
     if (synthesize_via_kokoro_8766(text, kokoro_fallback)) {
+        return kokoro_fallback;
+    }
+    if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, kokoro_fallback)) {
         return kokoro_fallback;
     }
 

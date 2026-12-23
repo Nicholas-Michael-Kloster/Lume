@@ -174,6 +174,22 @@
     }
     .book-title { color: var(--indigo); font-weight: 700; font-size: 13px; }
     .book-nav { display: flex; align-items: center; gap: 6px; }
+    .voice-notice {
+      background: #fff7f8;
+      border: 1px solid #f2c2cb;
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--fg);
+      margin-bottom: 10px;
+    }
+    .voice-notice-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .voice-notice button { min-height: 36px; padding: 6px 11px; font-size: 12.5px; }
     .reader-card {
       flex: 1;
       display: flex;
@@ -352,6 +368,14 @@
         <button id="clearBtn" type="button">Clear</button>
       </div>
 
+      <div id="voiceNotice" class="voice-notice hidden">
+        <span id="voiceNoticeText">Using Lume built-in offline voice.</span>
+        <div class="voice-notice-actions">
+          <button id="refreshVoicesBtn" type="button">Refresh Voices</button>
+          <button id="openTtsSettingsBtn" class="hidden" type="button">TTS Settings</button>
+        </div>
+      </div>
+
       <div id="bookBar" class="book-bar hidden" style="margin-bottom:10px;">
         <div id="bookTitle" class="book-title"></div>
         <div class="book-nav">
@@ -453,16 +477,26 @@
   };
 
   let eq = { ...PRESETS.zoe_velvet };
-  let pitch = 0.95, rate = 1.0, volume = 1.0;
+  let pitch = 0.95, rate = 1.0, volume = 1.0, savedVoiceId = '';
   let chapters = [], chapterIdx = 0, bookKey = '';
   let chunks = [], chunkIdx = 0, playing = false, paused = false, speakGen = 0;
   let voices = [];
+  let androidDiag = null;
+  let builtinSourceNode = null;
+  let voicePollTimer = null;
+
+  const BUILTIN_VOICES = [
+    { name: 'builtin:lume_warm', label: 'Lume Native Warm (Built-in Offline)', baseF0: 218, warmth: 1.0 },
+    { name: 'builtin:lume_crisp', label: 'Lume Native Crisp (Built-in Offline)', baseF0: 158, warmth: 0.7 }
+  ];
 
   const $ = id => document.getElementById(id);
   const statusLbl = $('statusLbl'), progFill = $('progFill');
   const editor = $('editor'), liveReader = $('liveReader');
   const playBtn = $('playBtn'), stopBtn = $('stopBtn');
   const voiceSel = $('voiceSel'), rateSel = $('rateSel');
+  const voiceNotice = $('voiceNotice'), voiceNoticeText = $('voiceNoticeText');
+  const openTtsSettingsBtn = $('openTtsSettingsBtn');
 
   try {
     const saved = JSON.parse(localStorage.getItem('lume_studio_state') || 'null');
@@ -470,11 +504,13 @@
     if (saved && typeof saved.pitch === 'number') pitch = saved.pitch;
     if (saved && typeof saved.rate === 'number') rate = saved.rate;
     if (saved && typeof saved.volume === 'number') volume = saved.volume;
+    if (saved && typeof saved.voice === 'string') savedVoiceId = saved.voice;
   } catch (_) {}
 
   function saveStudioState() {
     try {
-      localStorage.setItem('lume_studio_state', JSON.stringify({ eq, pitch, rate, volume }));
+      const voice = voiceSel && voiceSel.value ? voiceSel.value : savedVoiceId;
+      localStorage.setItem('lume_studio_state', JSON.stringify({ eq, pitch, rate, volume, voice }));
     } catch (_) {}
   }
 
@@ -493,45 +529,182 @@
   // Native bridge detection (Android APK, iPhone/macOS WKWebView, or Web Speech API)
   const hasAndroidTTS = () => typeof window.LumeNativeTTS !== 'undefined';
   const hasAppleTTS   = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lumeNativeTTS);
+  const isBuiltinVoice = id => typeof id === 'string' && id.startsWith('builtin:');
 
-  function loadVoices() {
-    voiceSel.innerHTML = '';
-    if (hasAndroidTTS()) {
-      try {
-        const list = JSON.parse(window.LumeNativeTTS.getVoices() || '[]');
-        voices = list;
-        if (!list.length) voiceSel.add(new Option('Android Neural Voice', 'default'));
-        else list.forEach(v => voiceSel.add(new Option(v.label || v.name, v.name)));
-      } catch (_) {
-        voiceSel.add(new Option('Android System Voice', 'default'));
+  function appendBuiltinVoiceGroup(selectEl) {
+    const grp = document.createElement('optgroup');
+    grp.label = 'Lume Built-in Offline';
+    BUILTIN_VOICES.forEach(bv => {
+      grp.appendChild(new Option(bv.label, bv.name));
+    });
+    selectEl.appendChild(grp);
+  }
+
+  function restoreVoiceSelection(preferredId) {
+    const candidates = [preferredId, savedVoiceId].filter(Boolean);
+    for (const cand of candidates) {
+      for (let i = 0; i < voiceSel.options.length; i++) {
+        if (voiceSel.options[i].value === cand) {
+          voiceSel.selectedIndex = i;
+          return;
+        }
       }
+    }
+    if (voiceSel.options.length > 0) {
+      voiceSel.selectedIndex = 0;
+    }
+  }
+
+  function updateVoiceNotice(systemCount, diag) {
+    if (systemCount > 0) {
+      voiceNotice.classList.add('hidden');
       return;
     }
+    if (hasAndroidTTS()) {
+      const initializing = !!(diag && diag.initializing);
+      if (initializing) {
+        voiceNoticeText.textContent = 'Loading Android system voices... Lume built-in offline voice is ready now.';
+      } else {
+        voiceNoticeText.textContent = 'No Android system voices found. Using Lume built-in offline voice, or open TTS Settings to install system packs.';
+      }
+      openTtsSettingsBtn.classList.remove('hidden');
+      voiceNotice.classList.remove('hidden');
+    } else {
+      voiceNoticeText.textContent = 'No browser speech voices detected. Using Lume built-in offline voice.';
+      openTtsSettingsBtn.classList.add('hidden');
+      voiceNotice.classList.remove('hidden');
+    }
+  }
+
+  function applyAndroidVoices(list, diag) {
+    const prevSelected = voiceSel.value && !isBuiltinVoice(voiceSel.value) ? voiceSel.value : '';
+    const safeList = Array.isArray(list) ? list : [];
+    androidDiag = diag || androidDiag;
+    voices = safeList;
+    voiceSel.innerHTML = '';
+
+    if (safeList.length > 0) {
+      const offlineList = safeList.filter(v => v.local !== false);
+      const onlineList = safeList.filter(v => v.local === false);
+      if (offlineList.length > 0) {
+        const gOff = document.createElement('optgroup');
+        gOff.label = 'Device Voices (Offline)';
+        offlineList.forEach(v => gOff.appendChild(new Option(v.label || v.name, v.name)));
+        voiceSel.appendChild(gOff);
+      }
+      if (onlineList.length > 0) {
+        const gOn = document.createElement('optgroup');
+        gOn.label = 'Device Voices (Online)';
+        onlineList.forEach(v => gOn.appendChild(new Option(v.label || v.name, v.name)));
+        voiceSel.appendChild(gOn);
+      }
+      appendBuiltinVoiceGroup(voiceSel);
+      restoreVoiceSelection(prevSelected);
+      updateVoiceNotice(safeList.length, androidDiag);
+      if (!playing) {
+        statusLbl.textContent = `${safeList.length} voices ready`;
+      }
+    } else {
+      appendBuiltinVoiceGroup(voiceSel);
+      restoreVoiceSelection(prevSelected);
+      updateVoiceNotice(0, androidDiag);
+    }
+  }
+
+  function loadVoices(forceNativeRefresh = false) {
+    const prevSelected = voiceSel.value || '';
+    if (hasAndroidTTS()) {
+      let list = [];
+      let diag = null;
+      try {
+        const raw = (forceNativeRefresh && typeof window.LumeNativeTTS.refreshVoices === 'function')
+          ? window.LumeNativeTTS.refreshVoices()
+          : window.LumeNativeTTS.getVoices();
+        list = JSON.parse(raw || '[]');
+      } catch (_) {
+        list = [];
+      }
+      try {
+        if (typeof window.LumeNativeTTS.getDiagnostics === 'function') {
+          diag = JSON.parse(window.LumeNativeTTS.getDiagnostics() || 'null');
+        }
+      } catch (_) {}
+      applyAndroidVoices(list, diag);
+      return;
+    }
+
+    voiceSel.innerHTML = '';
     if (hasAppleTTS() && (!window.speechSynthesis || !speechSynthesis.getVoices().length)) {
       voiceSel.add(new Option('Apple iOS / macOS Neural Voice', 'default'));
+      appendBuiltinVoiceGroup(voiceSel);
       window.webkit.messageHandlers.lumeNativeTTS.postMessage({ action: 'listVoices' });
       return;
     }
+
     if (window.speechSynthesis) {
-      const all = speechSynthesis.getVoices();
+      const all = speechSynthesis.getVoices() || [];
       const en = all.filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
       voices = en.length ? en : all;
-      voices.forEach((v, idx) => {
-        const clean = v.name.replace(/ Online$/, '').replace(/ \(Natural\)$/, '');
-        voiceSel.add(new Option(`${clean} (${v.lang})`, String(idx)));
-      });
-      if (!voices.length) voiceSel.add(new Option('System Default Voice', '0'));
+      if (voices.length) {
+        const grp = document.createElement('optgroup');
+        grp.label = 'System Voices';
+        voices.forEach((v, idx) => {
+          const clean = v.name.replace(/ Online$/, '').replace(/ \(Natural\)$/, '');
+          grp.appendChild(new Option(`${clean} (${v.lang})`, String(idx)));
+        });
+        voiceSel.appendChild(grp);
+      }
+      appendBuiltinVoiceGroup(voiceSel);
+      restoreVoiceSelection(prevSelected);
+      updateVoiceNotice(voices.length, null);
     } else {
-      voiceSel.add(new Option('Default Voice', '0'));
+      appendBuiltinVoiceGroup(voiceSel);
+      restoreVoiceSelection(prevSelected);
+      updateVoiceNotice(0, null);
     }
   }
+
+  // Expose all native bridge voice callbacks (Android push + legacy window.onvoiceschanged + Apple)
+  window.__onLumeAndroidVoices = (list, diag) => applyAndroidVoices(list, diag);
+  window.onvoiceschanged = () => loadVoices(false);
   window.__onLumeAppleVoices = list => {
+    const prevSelected = voiceSel.value || '';
     if (!Array.isArray(list) || !list.length) return;
     voiceSel.innerHTML = '';
-    list.forEach(v => voiceSel.add(new Option(`${v.name} (${v.lang})`, v.id)));
+    const grp = document.createElement('optgroup');
+    grp.label = 'Apple Voices';
+    list.forEach(v => grp.appendChild(new Option(`${v.name} (${v.lang})`, v.id)));
+    voiceSel.appendChild(grp);
+    appendBuiltinVoiceGroup(voiceSel);
+    restoreVoiceSelection(prevSelected);
+    updateVoiceNotice(list.length, null);
   };
-  loadVoices();
-  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = loadVoices;
+
+  $('refreshVoicesBtn').onclick = () => {
+    statusLbl.textContent = 'Refreshing voices...';
+    loadVoices(true);
+  };
+  openTtsSettingsBtn.onclick = () => {
+    if (hasAndroidTTS() && typeof window.LumeNativeTTS.openTtsSettings === 'function') {
+      window.LumeNativeTTS.openTtsSettings();
+    }
+  };
+  voiceSel.addEventListener('focus', () => {
+    if (!voices.length) loadVoices(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !voices.length) loadVoices(true);
+  });
+
+  loadVoices(false);
+  if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => loadVoices(false);
+
+  // Progressive retry for cold-start Android TTS / Chromium WebSpeech voice indexing
+  [300, 900, 2000, 3600].forEach(delay => {
+    setTimeout(() => {
+      if (!voices.length) loadVoices(false);
+    }, delay);
+  });
 
   // Low-latency sentence splitter (chunk 0 <= 120 chars for instant first-word start)
   function splitSentences(text) {
@@ -591,7 +764,163 @@
     statusLbl.textContent = chunks.length ? `Speaking ${chunkIdx + 1}/${chunks.length}` : 'Ready';
   }
 
+  function stopBuiltinSpeech() {
+    if (builtinSourceNode) {
+      try { builtinSourceNode.onended = null; builtinSourceNode.stop(); } catch (_) {}
+      builtinSourceNode = null;
+    }
+  }
+
+  // Zero-dependency Web Audio 5-formant Rosenberg-Klatt offline fallback routed through live 5-band EQ
+  function speakBuiltinOffline(text, voiceId, myGen) {
+    const ctx = ensureAudioGraph();
+    if (!ctx) {
+      if (myGen === speakGen && playing) advanceNextChunk();
+      return;
+    }
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const spec = BUILTIN_VOICES.find(v => v.name === voiceId) || BUILTIN_VOICES[0];
+    const sr = ctx.sampleRate || 24000;
+    const baseF0 = Math.max(105, Math.min(340, spec.baseF0 * Number(pitch || 1.0)));
+    const rateMul = Math.max(0.55, Math.min(2.0, Number(rate || 1.0)));
+    const volGain = Math.max(0.15, Math.min(1.0, Number(volume || 1.0)));
+
+    const PHONEME_MAP = {
+      a: [730, 1250, 2550, 0.095, true,  0.0],
+      e: [530, 1950, 2650, 0.085, true,  0.0],
+      i: [310, 2350, 3000, 0.085, true,  0.0],
+      o: [500,  900, 2500, 0.095, true,  0.0],
+      u: [340,  860, 2300, 0.090, true,  0.0],
+      y: [330, 2200, 2900, 0.075, true,  0.0],
+      m: [290, 1150, 2400, 0.070, true,  0.0],
+      n: [310, 1550, 2550, 0.068, true,  0.0],
+      l: [380, 1250, 2650, 0.065, true,  0.0],
+      r: [440, 1380, 1850, 0.065, true,  0.0],
+      w: [340,  780, 2350, 0.065, true,  0.0],
+      s: [400, 1600, 2700, 0.068, false, 0.24],
+      z: [360, 1600, 2600, 0.065, true,  0.14],
+      f: [400, 1450, 2500, 0.062, false, 0.16],
+      v: [350, 1450, 2500, 0.060, true,  0.10],
+      h: [500, 1500, 2600, 0.052, false, 0.14],
+      t: [420, 1750, 2700, 0.042, false, 0.16],
+      d: [360, 1700, 2600, 0.045, true,  0.06],
+      p: [360, 1100, 2400, 0.042, false, 0.12],
+      b: [320, 1100, 2400, 0.045, true,  0.05],
+      k: [400, 1850, 2550, 0.045, false, 0.14],
+      g: [340, 1800, 2500, 0.048, true,  0.05]
+    };
+
+    const seq = [];
+    const clean = String(text || '').toLowerCase();
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (/\s/.test(ch)) {
+        seq.push([500, 1500, 2500, 0.045 / rateMul, false, 0.0]);
+      } else if (/[.,!?;:]/.test(ch)) {
+        seq.push([500, 1500, 2500, 0.11 / rateMul, false, 0.0]);
+      } else if (PHONEME_MAP[ch]) {
+        const p = PHONEME_MAP[ch];
+        seq.push([p[0], p[1], p[2], p[3] / rateMul, p[4], p[5]]);
+      } else if (/[a-z]/.test(ch)) {
+        seq.push([460, 1550, 2550, 0.055 / rateMul, true, 0.05]);
+      }
+    }
+    if (!seq.length) {
+      if (myGen === speakGen && playing) advanceNextChunk();
+      return;
+    }
+
+    let totalSamples = Math.floor(0.03 * sr);
+    seq.forEach(p => { totalSamples += Math.max(32, Math.floor(p[3] * sr)); });
+    totalSamples = Math.min(totalSamples + Math.floor(0.05 * sr), sr * 18);
+
+    const buf = ctx.createBuffer(1, totalSamples, sr);
+    const out = buf.getChannelData(0);
+
+    const makeRes = () => ({ y1: 0, y2: 0, a1: 0, a2: 0, b0: 1 });
+    const cfgRes = (r, freq, bw) => {
+      const rad = Math.exp(-Math.PI * bw / sr);
+      r.a2 = rad * rad;
+      r.a1 = -2 * rad * Math.cos(2 * Math.PI * Math.min(freq, sr * 0.44) / sr);
+      r.b0 = 1 + r.a1 + r.a2;
+    };
+    const stepRes = (r, x) => {
+      const y = r.b0 * x - r.a1 * r.y1 - r.a2 * r.y2;
+      r.y2 = r.y1;
+      r.y1 = y;
+      return y;
+    };
+
+    const r1 = makeRes(), r2 = makeRes(), r3 = makeRes();
+    let f1 = 520, f2 = 1500, f3 = 2600;
+    let phase = 0, prevG = 0, voiceEnv = 0, hpPrevX = 0, hpPrevY = 0;
+    let cursor = Math.floor(0.015 * sr);
+
+    for (let idx = 0; idx < seq.length && cursor < totalSamples; idx++) {
+      const p = seq[idx];
+      const len = Math.max(32, Math.floor(p[3] * sr));
+      const frac = idx / Math.max(1, seq.length - 1);
+      const prosodyF0 = baseF0 * (1.06 - 0.14 * frac);
+
+      for (let s = 0; s < len && (cursor + s) < totalSamples; s++) {
+        f1 += 0.006 * (p[0] - f1);
+        f2 += 0.006 * (p[1] - f2);
+        f3 += 0.006 * (p[2] - f3);
+        if ((s & 31) === 0) {
+          cfgRes(r1, f1, 95);
+          cfgRes(r2, f2, 130);
+          cfgRes(r3, f3, 190);
+        }
+        voiceEnv += 0.012 * ((p[4] ? 1 : 0) - voiceEnv);
+        const t = (cursor + s) / sr;
+        const f0 = prosodyF0 * (1 + 0.007 * Math.sin(2 * Math.PI * 5.1 * t));
+        phase += f0 / sr;
+        if (phase >= 1) phase -= 1;
+
+        const oq = 0.62, tp = 0.446;
+        let g = 0;
+        if (phase < tp) g = 0.5 * (1 - Math.cos(Math.PI * phase / tp));
+        else if (phase < oq) g = Math.cos(0.5 * Math.PI * (phase - tp) / (oq - tp));
+        const gDeriv = (g - 0.93 * prevG) * voiceEnv;
+        prevG = g;
+
+        let sig = stepRes(r3, stepRes(r2, stepRes(r1, gDeriv)));
+        if (p[5] > 0) sig += (Math.random() * 2 - 1) * p[5] * 0.35;
+
+        // Simple 60 Hz DC highpass
+        const y = 0.985 * (hpPrevY + sig - hpPrevX);
+        hpPrevX = sig;
+        hpPrevY = y;
+        out[cursor + s] = y;
+      }
+      cursor += len;
+    }
+
+    let peak = 1e-5;
+    for (let i = 0; i < totalSamples; i++) {
+      const a = Math.abs(out[i]);
+      if (a > peak) peak = a;
+    }
+    const scale = (0.78 * volGain) / peak;
+    for (let i = 0; i < totalSamples; i++) {
+      out[i] = Math.tanh(out[i] * scale);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(filterNodes.length ? filterNodes[0] : ctx.destination);
+    builtinSourceNode = src;
+    src.onended = () => {
+      if (builtinSourceNode === src) builtinSourceNode = null;
+      if (myGen === speakGen && playing) advanceNextChunk();
+    };
+    src.start();
+  }
+
   function cancelNativeOrWebSpeech() {
+    stopBuiltinSpeech();
     if (hasAndroidTTS()) {
       try { window.LumeNativeTTS.stop(); } catch (_) {}
     } else if (hasAppleTTS()) {
@@ -604,6 +933,18 @@
   window.__onLumeNativeDone = gen => {
     if (Number(gen) !== speakGen || !playing) return;
     advanceNextChunk();
+  };
+
+  window.__onLumeNativeError = (gen, msg) => {
+    if (Number(gen) !== speakGen || !playing) return;
+    // Automatically fall back to built-in offline synth if Android system TTS fails on this sentence
+    const sentence = chunks[chunkIdx];
+    statusLbl.textContent = msg ? `${msg} (using built-in)` : 'Fallback to built-in voice';
+    if (sentence) {
+      speakBuiltinOffline(sentence, 'builtin:lume_warm', speakGen);
+    } else {
+      advanceNextChunk();
+    }
   };
 
   function advanceNextChunk() {
@@ -626,21 +967,31 @@
     }
     highlightActive();
     const sentence = chunks[chunkIdx];
+    const selectedVoice = String(voiceSel.value || '');
+
+    if (isBuiltinVoice(selectedVoice)) {
+      speakBuiltinOffline(sentence, selectedVoice, myGen);
+      return;
+    }
 
     if (hasAndroidTTS()) {
-      window.LumeNativeTTS.speak(sentence, String(voiceSel.value || ''), Number(rate), Number(pitch), Number(myGen));
+      try {
+        window.LumeNativeTTS.speak(sentence, selectedVoice, Number(rate), Number(pitch), Number(volume), Number(myGen));
+      } catch (_) {
+        window.LumeNativeTTS.speak(sentence, selectedVoice, Number(rate), Number(pitch), Number(myGen));
+      }
       return;
     }
     if (hasAppleTTS()) {
       window.webkit.messageHandlers.lumeNativeTTS.postMessage({
-        action: 'speak', text: sentence, voice: String(voiceSel.value || ''),
+        action: 'speak', text: sentence, voice: selectedVoice,
         rate: Number(rate), pitch: Number(pitch), volume: Number(volume), gen: myGen
       });
       return;
     }
-    if (window.speechSynthesis) {
+    if (window.speechSynthesis && voices.length) {
       const utt = new SpeechSynthesisUtterance(sentence);
-      const vIdx = parseInt(voiceSel.value, 10);
+      const vIdx = parseInt(selectedVoice, 10);
       if (!isNaN(vIdx) && voices[vIdx]) utt.voice = voices[vIdx];
       utt.rate = rate;
       utt.pitch = pitch;
@@ -652,6 +1003,8 @@
         advanceNextChunk();
       };
       speechSynthesis.speak(utt);
+    } else {
+      speakBuiltinOffline(sentence, 'builtin:lume_warm', myGen);
     }
   }
 
@@ -723,7 +1076,11 @@
     saveStudioState();
     if (playing) speakActiveChunk();
   };
-  voiceSel.onchange = () => { if (playing) speakActiveChunk(); };
+  voiceSel.onchange = () => {
+    savedVoiceId = voiceSel.value || '';
+    saveStudioState();
+    if (playing) speakActiveChunk();
+  };
 
   // Book & offline EPUB / TXT / Markdown loader
   async function parseEpubFile(file) {

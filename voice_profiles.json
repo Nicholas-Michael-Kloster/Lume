@@ -181,6 +181,186 @@
       "tagline": "Zoe's dry 44.1 kHz formant App voice - clean canvas for custom EQ & reverb",
       "measured": {"f0_hz": 232.0, "centroid_hz": 680, "duration_s": 3.34}
     },
+    "kokoro:lume_velvet": {
+      "shortcut": "velvet",
+      "display_name": "Lume Velvet (Kokoro Blend)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.5, "body": -1.0, "mid": 0.0, "presence": 1.8, "air": 2.8},
+      "effect": "zoe_velvet",
+      "tagline": "Apache-2.0 Kokoro-82M blend (af_heart 55% + bf_lily 45%) running 100% locally on CPU"
+    },
+    "kokoro:lume_midnight": {
+      "shortcut": "midnight",
+      "display_name": "Lume Midnight (Kokoro Blend)",
+      "pitch": 0,
+      "rate": -4,
+      "volume": 0,
+      "eq": {"warmth": 2.0, "body": -1.5, "mid": 0.0, "presence": 1.5, "air": 3.0},
+      "effect": "whisper_asmr",
+      "tagline": "Apache-2.0 Kokoro-82M blend (af_nicole 60% + am_michael 40%) for calm late-night reading"
+    },
+    "kokoro:lume_hearth": {
+      "shortcut": "hearth",
+      "display_name": "Lume Hearth (Kokoro Blend)",
+      "pitch": 0,
+      "rate": -2,
+      "volume": 0,
+      "eq": {"warmth": 2.5, "body": 0.5, "mid": 0.0, "presence": 1.0, "air": 1.5},
+      "effect": "fireside",
+      "tagline": "Apache-2.0 Kokoro-82M blend (af_bella 55% + bf_isabella 45%) for cozy audiobook flow"
+    },
+    "kokoro:lume_starlight": {
+      "shortcut": "starlight",
+      "display_name": "Lume Starlight (Kokoro Blend)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.0, "body": -1.2, "mid": 0.4, "presence": 2.2, "air": 3.5},
+      "effect": "cathedral",
+      "tagline": "Apache-2.0 Kokoro-82M blend (af_sky 55% + af_aoede 45%) with bright poetic articulation"
+    },
+    "kokoro:af_heart": {
+      "shortcut": "heart",
+      "display_name": "Heart (Kokoro-82M US)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.2, "body": -0.8, "mid": 0.2, "presence": 1.5, "air": 2.4},
+      "effect": "zoe_velvet",
+      "tagline": "Flagship Kokoro-82M US English local ONNX neural voice (Apache-2.0)"
+    },
+    "kokoro:af_bella": {
+      "shortcut": "bella",
+      "display_name": "Bella (Kokoro-82M US)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.5, "body": -1.0, "mid": 0.0, "presence": 1.8, "air": 2.5},
+      "effect": "zoe_velvet",
+      "tagline": "Warm natural Kokoro-82M US English voice (Apache-2.0)"
+    },
+    "kokoro:af_nicole": {
+      "shortcut": "nicole",
+      "display_name": "Nicole (Kokoro-82M US)",
+      "pitch": 0,
+      "rate": -3,
+      "volume": 0,
+      "eq": {"warmth": 1.5, "body": -1.5, "mid": 0.0, "presence": 1.5, "air": 3.2},
+      "effect": "whisper_asmr",
+      "tagline": "Soft close-mic Kokoro-82M US voice ideal for focused study (Apache-2.0)"
+    },
+    "kokoro:bf_lily": {
+      "shortcut": "lily",
+      "display_name": "Lily (Kokoro-82M UK)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.0, "body": -1.0, "mid": 0.5, "presence": 2.0, "air": 2.5},
+      "effect": "zoe_velvet",
+      "tagline": "Crisp British English Kokoro-82M local ONNX voice (Apache-2.0)"
+    },
+    "kokoro:af_maple": {
+      "shortcut": "maple",
+      "display_name": "Maple (Kokoro v1.1 US)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.4, "body": -0.8, "mid": 0.2, "presence": 1.8, "air": 2.6},
+      "effect": "zoe_velvet",
+      "tagline": "Kokoro v1.1 expanded US English speaker vector exported for ONNX (Apache-2.0)"
+    },
+    "pocket:alba": {
+      "shortcut": "alba",
+      "display_name": "Alba (Kyutai Pocket TTS)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.2, "body": -0.8, "mid": 0.4, "presence": 1.8, "air": 2.2},
+      "effect": "zoe_velvet",
+      "tagline": "Kyutai Pocket TTS 100M low-latency CPU streaming narrator (MIT / CC BY 4.0)"
+    },
+    "pocket:cosette": {
+      "shortcut": "cosette",
+      "display_name": "Cosette (Kyutai Pocket TTS)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.5, "body": -1.0, "mid": 0.2, "presence": 1.6, "air": 2.4},
+      "effect": "zoe_velvet",
+      "tagline": "Expressive Kyutai Pocket TTS CPU voice (MIT / CC BY 4.0)"
+    },
+    "pocket:eponine": {
+      "shortcut": "eponine",
+      "display_name": "Eponine (Kyutai Pocket TTS)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.0, "body": -1.0, "mid": 0.5, "presence": 2.0, "air": 2.2},
+      "effect": "zoe_velvet",
+      "tagline": "Clear theatrical Kyutai Pocket TTS voice running locally on CPU (CC BY 4.0)"
+    },
+    "pocket:eve": {
+      "shortcut": "eve",
+      "display_name": "Eve (Kyutai Pocket v3)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.2, "body": -0.8, "mid": 0.3, "presence": 1.8, "air": 2.5},
+      "effect": "zoe_velvet",
+      "tagline": "Kyutai Pocket TTS v3 expanded speaker embedding (MIT / CC BY 4.0)"
+    },
+    "chatterbox:turbo": {
+      "shortcut": "chatterbox",
+      "display_name": "Chatterbox Turbo (MIT ONNX)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.0, "body": -0.8, "mid": 0.4, "presence": 1.8, "air": 2.0},
+      "effect": "podcast_pro",
+      "tagline": "4-bit ONNX Chatterbox Turbo supporting [laugh], [chuckle], and [cough] cues (MIT)"
+    },
+    "qwen3:serena": {
+      "shortcut": "serena",
+      "display_name": "Serena (Qwen3-TTS 0.6B)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.2, "body": -0.8, "mid": 0.2, "presence": 1.6, "air": 2.4},
+      "effect": "zoe_velvet",
+      "tagline": "Qwen3-TTS 0.6B CustomVoice multilingual narrator (Apache-2.0)"
+    },
+    "qwen3:vivian": {
+      "shortcut": "vivian",
+      "display_name": "Vivian (Qwen3-TTS 0.6B)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.0, "body": -1.0, "mid": 0.4, "presence": 1.8, "air": 2.6},
+      "effect": "zoe_velvet",
+      "tagline": "Crisp Qwen3-TTS 0.6B CustomVoice speaker with style control (Apache-2.0)"
+    },
+    "orpheus:tara": {
+      "shortcut": "tara",
+      "display_name": "Tara (Orpheus 3B GGUF)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.4, "body": -0.8, "mid": 0.2, "presence": 1.8, "air": 2.2},
+      "effect": "zoe_velvet",
+      "tagline": "Orpheus 3B Q4_K_M GGUF + SNAC 24 kHz ONNX with inline emotion tags (Apache-2.0)"
+    },
+    "orpheus:leah": {
+      "shortcut": "orpheus-leah",
+      "display_name": "Leah (Orpheus 3B GGUF)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.2, "body": -1.0, "mid": 0.4, "presence": 1.8, "air": 2.4},
+      "effect": "zoe_velvet",
+      "tagline": "Warm conversational Orpheus 3B GGUF voice decoded via SNAC ONNX (Apache-2.0)"
+    },
     "en-US-AvaMultilingualNeural": {
       "shortcut": "ava-ml",
       "display_name": "Ava (ML)",

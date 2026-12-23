@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="LumeDarkTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
-        <item name="android:statusBarColor">#0C0E1A</item>
-        <item name="android:navigationBarColor">#111322</item>
-        <item name="android:windowBackground">#111322</item>
+    <style name="LumeLightTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:statusBarColor">#FAFAFA</item>
+        <item name="android:navigationBarColor">#F6F5F4</item>
+        <item name="android:windowBackground">#F6F5F4</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

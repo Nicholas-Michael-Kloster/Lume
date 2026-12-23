@@ -19,6 +19,8 @@ try:
 except ImportError:
     _engine = None  # type: ignore[assignment]
 
+import lume_local_tts as _local_tts
+
 NATIVE_VOICE_IDS: tuple[str, ...] = ("ZoeNatasha-3D", "ZoeNative-3D", "ZoeNative-Mono", "KokoroLocal-3D")
 _ZOE_VOICE_MOD = None
 _ZOE_VOICE_CHECKED = False
@@ -334,6 +336,42 @@ def _synthesize_via_kokoro_8766(text: str) -> bytes | None:
         return None
 
 
+class _OpenWeightLocalCommunicate:
+    """Async Communicate-compatible adapter for Kokoro-82M, Pocket TTS, Chatterbox, Qwen3-TTS, and Orpheus."""
+
+    def __init__(
+        self,
+        text: str,
+        voice: str,
+        *,
+        rate: str = "+0%",
+        volume: str = "+0%",
+        pitch: str = "+0Hz",
+    ) -> None:
+        self.text = text
+        self.voice = voice
+        self.rate = rate
+        self.volume = volume
+        self.pitch = pitch
+
+    def _render_wav_sync(self) -> bytes:
+        return _local_tts.synthesize_open_weight_wav(
+            self.text,
+            self.voice,
+            rate=self.rate,
+            pitch=self.pitch,
+            volume=self.volume,
+        )
+
+    async def stream(self):
+        wav_bytes = await asyncio.to_thread(self._render_wav_sync)
+        yield {"type": "audio", "data": wav_bytes}
+
+    async def save(self, path: str) -> None:
+        wav_bytes = await asyncio.to_thread(self._render_wav_sync)
+        _write_audio_output(wav_bytes, path)
+
+
 def Communicate(
     text: str,
     voice: str = "ZoeNatasha-3D",
@@ -343,7 +381,9 @@ def Communicate(
     pitch: str = "+0Hz",
     **kwargs: Any,
 ):
-    """Create a Communicate instance for Zoe x Natasha Fusion, Zoe Native App voice, or neural voice."""
+    """Create a Communicate instance for Zoe x Natasha Fusion, open-weight local models, Zoe Native, or neural voices."""
+    if _local_tts.is_local_model_voice(voice):
+        return _OpenWeightLocalCommunicate(text, voice, rate=rate, volume=volume, pitch=pitch)
     if voice == "ZoeNatasha-3D":
         return _ZoeNatashaFusionCommunicate(text, rate=rate, volume=volume, pitch=pitch)
     if voice in ("ZoeNative-3D", "ZoeNative-Mono") or _engine is None:
@@ -361,10 +401,25 @@ async def synthesize_chunk_bytes(
     volume: str = "+0%",
 ) -> bytes:
     """Synthesize a compact sentence chunk into raw MP3/WAV bytes with offline failover."""
+    if _local_tts.is_local_model_voice(voice):
+        return await asyncio.to_thread(
+            _local_tts.synthesize_open_weight_wav,
+            text,
+            voice,
+            rate=rate,
+            pitch=pitch,
+            volume=volume,
+        )
     if voice == "KokoroLocal-3D":
         kokoro = await asyncio.to_thread(_synthesize_via_kokoro_8766, text)
         if kokoro:
             return kokoro
+        try:
+            return await asyncio.to_thread(
+                _local_tts.synthesize_open_weight_wav, text, "kokoro:lume_velvet", rate=rate, pitch=pitch, volume=volume
+            )
+        except Exception:
+            pass
     try:
         comm = Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
         buf = bytearray()
@@ -378,6 +433,12 @@ async def synthesize_chunk_bytes(
     kokoro_fb = await asyncio.to_thread(_synthesize_via_kokoro_8766, text)
     if kokoro_fb:
         return kokoro_fb
+    try:
+        return await asyncio.to_thread(
+            _local_tts.synthesize_open_weight_wav, text, "kokoro:lume_velvet", rate=rate, pitch=pitch, volume=volume
+        )
+    except Exception:
+        pass
     if has_native_zoe_voice():
         fb = _NativeZoeCommunicate(text, "ZoeNative-3D", rate=rate, volume=volume, pitch=pitch)
         return await asyncio.to_thread(fb._render_wav_sync)
@@ -385,7 +446,7 @@ async def synthesize_chunk_bytes(
 
 
 async def list_voices() -> list[dict[str, Any]]:
-    """List available voices, prepending Zoe x Natasha Fusion and Zoe's offline App voices."""
+    """List available voices, prepending Zoe Fusion, open-weight local models, and Zoe offline App voices."""
     special_entries: list[dict[str, Any]] = [
         {
             "ShortName": "ZoeNatasha-3D",
@@ -395,6 +456,16 @@ async def list_voices() -> list[dict[str, Any]]:
             "NativeApp": True,
         }
     ]
+    for item in _local_tts.list_open_weight_voices():
+        special_entries.append({
+            "ShortName": item["id"],
+            "Gender": item["gender"],
+            "Locale": item["locale"],
+            "FriendlyName": item["name"],
+            "NativeApp": True,
+            "OpenWeight": True,
+            "Installed": item["installed"],
+        })
     if has_native_zoe_voice():
         special_entries.extend([
             {
@@ -413,7 +484,7 @@ async def list_voices() -> list[dict[str, Any]]:
             },
         ])
     try:
-        neural = await _engine.list_voices()
+        neural = await _engine.list_voices() if _engine is not None else []
     except Exception:
         neural = []
     return special_entries + list(neural)

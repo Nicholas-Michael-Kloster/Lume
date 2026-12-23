@@ -28,7 +28,14 @@ struct ResolvedVoice {
 // Exact C++20 implementation of Edge Neural TTS Sec-MS-GEC v2 token (CS64 + custom SHA-256)
 [[nodiscard]] std::string generate_sec_ms_gec_v2(double unix_timestamp_sec);
 
-// List all available voices (Zoe x Natasha 3D, Zoe Native 44.1kHz, Local Kokoro :8766, and Neural voices)
+// Check whether voice_id targets one of the 5 open-weight local TTS engines
+// (kokoro:, pocket:, chatterbox:, qwen3:, orpheus:)
+[[nodiscard]] bool is_open_weight_local_voice(std::string_view voice_id) noexcept;
+
+// Run lume_local_tts.py command (status, list-voices, download) directly from C++20 CLI
+int run_local_model_hub_command(const std::vector<std::string>& args);
+
+// List all available voices (Zoe x Natasha 3D, open-weight local models, Zoe Native 44.1kHz, Local Kokoro :8766, and Neural voices)
 [[nodiscard]] std::vector<VoiceInfo> list_available_voices();
 
 // Resolve shortcut ('zoe', 'helen', 'ava', 'zoe_noir') or ShortName prefix

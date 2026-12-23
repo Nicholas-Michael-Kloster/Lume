@@ -79,7 +79,8 @@ Lume 2.0 replaces the Python/Tkinter desktop runtime on Linux and Ubuntu with co
 - **Zero-Python Native C++20 Runtime & Hybrid CUDA / AVX2 Kernels:** Compiles `src/cuda/lume_dsp_cuda.cu` automatically via `nvcc` when the NVIDIA CUDA Toolkit is present (Turing through Hopper `sm_75..sm_90`) and executes identical `__host__ __device__` (`LUME_HD`) kernel math through AVX2/FMA SIMD on CPU-only workstations (`lume --gpu-info`).
 - **Light, Minimal Ubuntu Desktop Interface (`lume-gui`):** Features a single unified light Ubuntu HeaderBar (`Reader | Equalizer` switcher on the left, standalone faceted Ruby GEM centered in the middle, and native circular window controls on the right), an explicit focus ring with a live `500 ms` blinking caret and click-to-cursor placement (`XC_xterm` I-beam cursor), and tear-free double-buffered X11 + Cairo/Pango rendering marshaled over a Linux `eventfd`.
 - **Real-Time 5-Band Parametric Equalizer & Live 64-Bin Spectrum:** Processes audio inside a persistent `256`-frame (`5.8 ms`) PortAudio stream using Direct Form II Transposed RBJ biquad filters with 1-pole click-free smoothing. Dragging any node along the 5-band frequency response curve shapes live playback immediately while a 64-bin logarithmic Goertzel spectrum analyzer renders behind the curve at 60 FPS.
-- **Multi-Tier Offline Voice Failover:** Connects directly to neural voices over C++20 OpenSSL TLS 1.3 (`Sec-MS-GEC` v2), bridges local loopback Kokoro-82M (`127.0.0.1:8766`), and falls back automatically to a built-in C++20 44.1 kHz Rosenberg-Klatt 5-formant + Woodworth 3D binaural synthesizer (`ZoeNative-3D`) when offline.
+- **Multi-Tier Open-Weight Offline Voices & Live Kokoro Blending:** Supports five clean-license local neural TTS families (`Kokoro-82M` Apache 2.0 with 54+ presets and live `[510, 1, 256]` voice blending such as `kokoro:af_nicole:50,am_michael:50`, `Kyutai Pocket TTS v4` MIT/CC BY 4.0, `Chatterbox Turbo ONNX` MIT with `[laugh]`/`[chuckle]`/`[cough]` cues, `Qwen3-TTS 0.6B CustomVoice` Apache 2.0, and `Orpheus 3B Q4_K_M GGUF + SNAC ONNX` Apache 2.0), plus local loopback Kokoro-82M (`127.0.0.1:8766`), C++20 OpenSSL TLS 1.3 neural voices, and built-in 44.1 kHz Rosenberg-Klatt 3D synthesis (`ZoeNative-3D`).
+- **Android 8.0+ Offline Voice Discovery & Built-In Fallback:** `MainActivity.java` synchronizes Android `TextToSpeech` voice catalogs asynchronously across cold starts, retries delayed engine metadata caches, prioritizes installed offline high-quality voices in human-readable order, exposes one-tap Android TTS Settings, and pairs with a zero-dependency WebAudio 5-formant offline fallback routed through the 5-band equalizer.
 
 ---
 
@@ -144,7 +145,16 @@ lume -v helen --raw "Dry unprocessed output."
 lume -v zoe -e podcast_pro -o output.mp3 "Save studio-processed audio."
 lume -v zoe-app -e zoe_3d_master -o offline_3d.wav "Offline stereo WAV export."
 
-# Inspect terminal GEM header, voices, calibrated profiles, and effects
+# Inspect terminal GEM header, voices, calibrated profiles, open-weight local models, and effects
+lume --models
+lume --download-models all
+lume --list-local
+lume -v velvet "Lume Velvet Apache 2.0 Kokoro blend running locally."
+lume -v "kokoro:af_nicole:50,am_michael:50" "Custom 50/50 on-the-fly Kokoro blend."
+lume -v alba "Kyutai Pocket TTS v4 running locally on CPU."
+lume -v chatterbox "Chatterbox Turbo ONNX [chuckle] running on CPU."
+lume -v serena "Qwen3-TTS 0.6B CustomVoice speaking locally."
+lume -v tara "Orpheus 3B GGUF decoded with SNAC 24 kHz ONNX."
 lume --header
 lume --list
 lume --list-female
