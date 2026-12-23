@@ -577,6 +577,7 @@ private:
     std::vector<lume::VoiceInfo> raw_voices_;
     std::vector<VoiceOption> all_voice_opts_;
     int selected_voice_idx_ = 0;
+    int gender_filter_ = 0;  // 0 = All, 1 = Female, 2 = Male
 
     bool fx_enabled_ = true;
     lume::VoiceProfile active_tuning_{};
@@ -731,15 +732,18 @@ private:
         std::vector<VoiceOption> neurals;
 
         for (const auto& v : raw_voices_) {
+            std::string gender = v.gender.empty() ? "Female" : v.gender;
+            if (gender_filter_ == 1 && gender != "Female") continue;
+            if (gender_filter_ == 2 && gender != "Male") continue;
+
             std::string disp = v.friendly_name;
             auto dit = disp_names.find(v.short_name);
-            if (dit != disp_names.end()) disp = dit->second;
-            std::string gender = v.gender.empty() ? "Female" : v.gender;
+            if (dit != disp_names.end() && !dit->second.empty()) disp = dit->second;
             std::string lbl = v.is_native
                 ? (disp + " (" + gender + ")")
                 : (disp + " (" + gender + ", " + v.locale + ")");
 
-            VoiceOption opt{lbl, v.short_name, v.gender, false, ""};
+            VoiceOption opt{lbl, v.short_name, gender, false, ""};
             if (v.short_name == pref_id && !pref_opt) {
                 pref_opt = opt;
             } else if (v.is_native) {
@@ -751,14 +755,16 @@ private:
 
         if (pref_opt) all_voice_opts_.push_back(*pref_opt);
         for (auto& n : natives) all_voice_opts_.push_back(std::move(n));
-        for (const auto& [cname, cprof] : store_.list_custom_profiles()) {
-            all_voice_opts_.push_back(VoiceOption{
-                cname,
-                cprof.voice_id,
-                "Female",
-                true,
-                cname,
-            });
+        if (gender_filter_ != 2) {
+            for (const auto& [cname, cprof] : store_.list_custom_profiles()) {
+                all_voice_opts_.push_back(VoiceOption{
+                    cname + " (Female, Preset)",
+                    cprof.voice_id,
+                    "Female",
+                    true,
+                    cname,
+                });
+            }
         }
         for (auto& n : neurals) all_voice_opts_.push_back(std::move(n));
 
@@ -1386,10 +1392,11 @@ private:
             open_library_modal();
         });
 
-        // Clean Voice + Speed pills in middle space
-        double avail_mid = std::max(180.0, (rx - 14.0) - lx);
-        double speed_w = 68.0;
-        double voice_w = std::clamp(avail_mid - speed_w - 8.0, 140.0, 240.0);
+        // Clean Voice + Speed + All/Female/Male filter pills in middle space
+        double avail_mid = std::max(260.0, (rx - 14.0) - lx);
+        double speed_w = 64.0;
+        double gender_w = 152.0;
+        double voice_w = std::clamp(avail_mid - speed_w - gender_w - 16.0, 150.0, 290.0);
 
         Rect voice_r{lx, y, voice_w, 34.0};
         draw_button(cr, "dd_voice", voice_r, current_voice_opt().label, false, [this, voice_r]() {
@@ -1400,6 +1407,38 @@ private:
         draw_button(cr, "dd_speed", speed_r, reader_speed_label_, false, [this, speed_r]() {
             open_speed_dropdown(speed_r);
         }, true);
+
+        Rect gshell{speed_r.x + speed_r.w + 8.0, y, gender_w, 34.0};
+        rounded_rect_path(cr, gshell, 8.0);
+        set_color(cr, kBgControl);
+        api_.cairo_fill(cr);
+        const char* glabels[3] = {"All", "Female", "Male"};
+        const double gwidths[3] = {38.0, 62.0, 48.0};
+        double gx = gshell.x + 2.0;
+        for (int gi = 0; gi < 3; ++gi) {
+            Rect gr{gx, gshell.y + 2.0, gwidths[gi], gshell.h - 4.0};
+            bool active = (gender_filter_ == gi);
+            bool hov = dropdown_open_ == DropdownKind::None && !library_modal_open_ && gr.contains(mouse_x_, mouse_y_);
+            if (active) {
+                fill_card(cr, gr, kBgCard, kBorderStrong, 6.0);
+            } else if (hov) {
+                rounded_rect_path(cr, gr, 6.0);
+                set_color(cr, Color{1.0, 1.0, 1.0, 0.55});
+                api_.cairo_fill(cr);
+            }
+            auto [gtw, gth] = measure_text(cr, glabels[gi], active ? "Ubuntu Sans, Sans Bold 9" : "Ubuntu Sans, Sans 9");
+            draw_text(
+                cr, glabels[gi], gr.x + (gr.w - gtw) * 0.5, gr.y + (gr.h - gth) * 0.5,
+                active ? "Ubuntu Sans, Sans Bold 9" : "Ubuntu Sans, Sans 9",
+                active ? kFg : kFgMuted);
+            buttons_.push_back(ButtonHit{"gender_" + std::to_string(gi), gr, [this, gi]() {
+                if (gender_filter_ != gi) {
+                    gender_filter_ = gi;
+                    rebuild_voice_options(true);
+                }
+            }});
+            gx += gwidths[gi];
+        }
 
         y += 46.0;
 
@@ -1610,7 +1649,7 @@ private:
         double y = kHeaderHeight + 14.0;
 
         // 1. Single Quiet Control Row (Voice, Curve, Space, Reset, Toggle Switch)
-        Rect v_dd{pad_x, y, 220.0, 34.0};
+        Rect v_dd{pad_x, y, 260.0, 34.0};
         draw_button(cr, "st_voice_dd", v_dd, current_voice_opt().label, false, [this, v_dd]() {
             open_voice_dropdown(v_dd);
         }, true);
@@ -1938,12 +1977,14 @@ private:
 
     void draw_dropdown_overlay(cairo_t* cr) {
         if (dropdown_items_.empty()) return;
-        const int max_vis = 10;
+        const bool is_voice = (dropdown_open_ == DropdownKind::Voice);
+        const int max_vis = is_voice ? 14 : 10;
         const int vis = std::min(static_cast<int>(dropdown_items_.size()), max_vis);
         const double item_h = 30.0;
-        const double box_w = std::max(200.0, dropdown_anchor_.w);
+        const double min_w = is_voice ? 340.0 : 200.0;
+        const double box_w = std::min(width_ - 28.0, std::max(min_w, dropdown_anchor_.w));
         const double box_h = vis * item_h + 10.0;
-        double bx = std::min(dropdown_anchor_.x, width_ - box_w - 14.0);
+        double bx = std::max(14.0, std::min(dropdown_anchor_.x, width_ - box_w - 14.0));
         double by = dropdown_anchor_.y + dropdown_anchor_.h + 5.0;
         if (by + box_h > height_ - 10.0) {
             by = std::max(10.0, dropdown_anchor_.y - box_h - 5.0);
@@ -1955,21 +1996,42 @@ private:
         api_.cairo_fill(cr);
 
         fill_card(cr, Rect{bx, by, box_w, box_h}, kBgCard, kBorderStrong, 10.0);
-        dropdown_scroll_ = std::clamp(
-            dropdown_scroll_, 0, std::max(0, static_cast<int>(dropdown_items_.size()) - vis));
+        const int total_items = static_cast<int>(dropdown_items_.size());
+        dropdown_scroll_ = std::clamp(dropdown_scroll_, 0, std::max(0, total_items - vis));
+        const bool has_scroll = total_items > vis;
+        const double right_pad = has_scroll ? 18.0 : 10.0;
 
         for (int i = 0; i < vis; ++i) {
             int real_idx = dropdown_scroll_ + i;
-            Rect ir{bx + 5.0, by + 5.0 + i * item_h, box_w - 10.0, item_h};
-            if (ir.contains(mouse_x_, mouse_y_)) {
+            Rect ir{bx + 5.0, by + 5.0 + i * item_h, box_w - right_pad, item_h};
+            bool is_selected = is_voice && (real_idx == selected_voice_idx_);
+            if (is_selected) {
+                rounded_rect_path(cr, ir, 6.0);
+                set_color(cr, kSpeakHl);
+                api_.cairo_fill(cr);
+            } else if (ir.contains(mouse_x_, mouse_y_)) {
                 rounded_rect_path(cr, ir, 6.0);
                 set_color(cr, kBgControl);
                 api_.cairo_fill(cr);
             }
             draw_text(
                 cr, dropdown_items_[static_cast<size_t>(real_idx)], ir.x + 10.0, ir.y + 6.0,
-                "Ubuntu Sans, Sans 9.5", kFg, static_cast<int>(ir.w - 20.0), true);
+                is_selected ? "Ubuntu Sans, Sans Bold 9.5" : "Ubuntu Sans, Sans 9.5",
+                is_selected ? kAccent : kFg, static_cast<int>(ir.w - 18.0), true);
             dropdown_item_rects_.push_back(ir);
+        }
+
+        // Visible scrollbar thumb when dropdown contains more items than visible window
+        if (has_scroll) {
+            double track_x = bx + box_w - 9.0;
+            double track_y = by + 7.0;
+            double track_h = box_h - 14.0;
+            double thumb_h = std::max(24.0, track_h * (static_cast<double>(vis) / static_cast<double>(total_items)));
+            double frac = static_cast<double>(dropdown_scroll_) / static_cast<double>(std::max(1, total_items - vis));
+            double thumb_y = track_y + frac * (track_h - thumb_h);
+            rounded_rect_path(cr, Rect{track_x, thumb_y, 4.5, thumb_h}, 2.25);
+            set_color(cr, kBorderStrong);
+            api_.cairo_fill(cr);
         }
     }
 

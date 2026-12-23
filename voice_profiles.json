@@ -384,6 +384,7 @@
     },
     "en-US-AvaNeural": {
       "shortcut": "ava",
+      "display_name": "Ava",
       "pitch": -5,
       "rate": -7,
       "volume": 0,
@@ -405,6 +406,7 @@
     },
     "en-US-EmmaMultilingualNeural": {
       "shortcut": "emma-ml",
+      "display_name": "Emma (ML)",
       "pitch": 4,
       "rate": -10,
       "volume": 0,
@@ -415,6 +417,7 @@
     },
     "en-US-EmmaNeural": {
       "shortcut": "emma",
+      "display_name": "Emma",
       "pitch": 6,
       "rate": -12,
       "volume": 0,
@@ -425,6 +428,7 @@
     },
     "en-US-JennyNeural": {
       "shortcut": "jenny",
+      "display_name": "Jenny",
       "pitch": 6,
       "rate": -2,
       "volume": 0,
@@ -435,6 +439,7 @@
     },
     "en-US-AriaNeural": {
       "shortcut": "aria",
+      "display_name": "Aria",
       "pitch": -2,
       "rate": 0,
       "volume": 0,
@@ -445,6 +450,7 @@
     },
     "en-US-MichelleNeural": {
       "shortcut": "michelle",
+      "display_name": "Michelle",
       "pitch": 2,
       "rate": -2,
       "volume": 0,
@@ -455,6 +461,7 @@
     },
     "en-US-AnaNeural": {
       "shortcut": "ana",
+      "display_name": "Ana",
       "pitch": -24,
       "rate": 6,
       "volume": 0,
@@ -465,6 +472,7 @@
     },
     "en-GB-LibbyNeural": {
       "shortcut": "libby",
+      "display_name": "Libby",
       "pitch": -3,
       "rate": 5,
       "volume": 0,
@@ -475,6 +483,7 @@
     },
     "en-GB-SoniaNeural": {
       "shortcut": "sonia",
+      "display_name": "Sonia",
       "pitch": -5,
       "rate": -6,
       "volume": 0,
@@ -485,6 +494,7 @@
     },
     "en-GB-MaisieNeural": {
       "shortcut": "maisie",
+      "display_name": "Maisie",
       "pitch": -26,
       "rate": 2,
       "volume": 0,
@@ -495,6 +505,7 @@
     },
     "en-AU-NatashaNeural": {
       "shortcut": "natasha",
+      "display_name": "Natasha",
       "pitch": -4,
       "rate": 4,
       "volume": 0,
@@ -505,6 +516,7 @@
     },
     "en-CA-ClaraNeural": {
       "shortcut": "clara",
+      "display_name": "Clara",
       "pitch": -2,
       "rate": 1,
       "volume": 0,
@@ -515,6 +527,7 @@
     },
     "en-NZ-MollyNeural": {
       "shortcut": "molly",
+      "display_name": "Molly",
       "pitch": 3,
       "rate": 7,
       "volume": 0,
@@ -525,6 +538,7 @@
     },
     "en-HK-YanNeural": {
       "shortcut": "yan",
+      "display_name": "Yan",
       "pitch": 10,
       "rate": 0,
       "volume": 0,
@@ -535,6 +549,7 @@
     },
     "en-IN-NeerjaExpressiveNeural": {
       "shortcut": "neerja-exp",
+      "display_name": "Neerja Expressive",
       "pitch": -18,
       "rate": 5,
       "volume": 0,
@@ -545,6 +560,7 @@
     },
     "en-IN-NeerjaNeural": {
       "shortcut": "neerja",
+      "display_name": "Neerja",
       "pitch": -18,
       "rate": 4,
       "volume": 0,
@@ -555,6 +571,7 @@
     },
     "en-KE-AsiliaNeural": {
       "shortcut": "asilia",
+      "display_name": "Asilia",
       "pitch": -2,
       "rate": 0,
       "volume": 0,
@@ -565,6 +582,7 @@
     },
     "en-NG-EzinneNeural": {
       "shortcut": "ezinne",
+      "display_name": "Ezinne",
       "pitch": 0,
       "rate": 0,
       "volume": 0,
@@ -575,6 +593,7 @@
     },
     "en-PH-RosaNeural": {
       "shortcut": "rosa",
+      "display_name": "Rosa",
       "pitch": 0,
       "rate": 4,
       "volume": 0,
@@ -585,6 +604,7 @@
     },
     "en-SG-LunaNeural": {
       "shortcut": "luna",
+      "display_name": "Luna",
       "pitch": 2,
       "rate": 4,
       "volume": 0,
@@ -595,6 +615,7 @@
     },
     "en-TZ-ImaniNeural": {
       "shortcut": "imani",
+      "display_name": "Imani",
       "pitch": 0,
       "rate": 3,
       "volume": 0,
@@ -605,6 +626,7 @@
     },
     "en-ZA-LeahNeural": {
       "shortcut": "leah",
+      "display_name": "Leah",
       "pitch": 0,
       "rate": 1,
       "volume": 0,

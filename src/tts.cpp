@@ -1029,48 +1029,124 @@ std::string generate_sec_ms_gec_v2(double unix_timestamp_sec) {
 }
 
 std::vector<VoiceInfo> list_available_voices() {
-    std::vector<VoiceInfo> out{
-        {"ZoeNatasha-3D", "Zoe x Natasha (Native 3D Fusion)", "Female", "en-AU", true},
-        {"ZoeNative-3D", "Zoe Native (C++20 44.1kHz 3D)", "Female", "en-US", true},
-        {"ZoeNative-Mono", "Zoe Native (C++20 Dry Mono)", "Female", "en-US", true},
-        {"KokoroLocal-3D", "Kokoro Local Studio (:8766 3D)", "Female", "en-US", true},
+    std::vector<VoiceInfo> out;
+    std::vector<std::string> seen_ids;
+    auto push_unique = [&](VoiceInfo vi) {
+        if (std::find(seen_ids.begin(), seen_ids.end(), vi.short_name) != seen_ids.end()) return;
+        seen_ids.push_back(vi.short_name);
+        out.push_back(std::move(vi));
     };
 
-    // Always expose all calibrated open-weight local & neural voices immediately even offline
-    ProfileStore store;
-    for (const auto& [vid, prof] : store.list_female_profiles()) {
-        if (vid == "ZoeNatasha-3D" || vid == "ZoeNative-3D" || vid == "ZoeNative-Mono") continue;
-        std::string loc = "en-US";
-        const bool is_local = is_open_weight_local_voice(vid);
-        if (is_local) {
-            if (vid.find("bf_") != std::string::npos || vid.find("bm_") != std::string::npos) {
-                loc = "en-GB";
-            }
-        } else {
-            auto d1 = vid.find('-');
-            if (d1 != std::string::npos) {
-                auto d2 = vid.find('-', d1 + 1);
-                if (d2 != std::string::npos) loc = vid.substr(0, d2);
-            }
-        }
-        std::string friendly = prof.display_name.empty() ? vid : prof.display_name;
-        out.push_back(VoiceInfo{vid, friendly, "Female", loc, is_local});
-    }
-    const std::array<VoiceInfo, 11> kExtraOpenWeight{{
+    // Core Zoe 3D & offline native voices
+    push_unique({"ZoeNatasha-3D", "Zoe x Natasha (Native 3D Fusion)", "Female", "en-AU", true});
+    push_unique({"ZoeNative-3D", "Zoe Native (C++20 44.1kHz 3D)", "Female", "en-US", true});
+    push_unique({"ZoeNative-Mono", "Zoe Native (C++20 Dry Mono)", "Female", "en-US", true});
+    push_unique({"KokoroLocal-3D", "Kokoro Local Studio (:8766 3D)", "Female", "en-US", true});
+
+    // All 78 open-weight local voices across Kokoro-82M (5 blends + 31 presets),
+    // Kyutai Pocket TTS v4 (21), Chatterbox Turbo ONNX (4), Qwen3-TTS 0.6B (9), and Orpheus 3B GGUF (8)
+    const std::vector<VoiceInfo> kAllOpenWeight{
+        // Kokoro-82M Signature Blends (Apache 2.0)
+        {"kokoro:lume_velvet", "Lume Velvet (Kokoro Blend)", "Female", "en-US", true},
+        {"kokoro:lume_midnight", "Lume Midnight (Kokoro Blend)", "Female", "en-US", true},
+        {"kokoro:lume_hearth", "Lume Hearth (Kokoro Blend)", "Female", "en-US", true},
+        {"kokoro:lume_starlight", "Lume Starlight (Kokoro Blend)", "Female", "en-US", true},
         {"kokoro:lume_baritone", "Lume Baritone (Kokoro Blend)", "Male", "en-GB", true},
-        {"kokoro:am_michael", "Michael (Kokoro-82M US)", "Male", "en-US", true},
-        {"kokoro:bm_george", "George (Kokoro-82M UK)", "Male", "en-GB", true},
-        {"pocket:marius", "Marius (Kyutai Pocket TTS)", "Male", "en-US", true},
-        {"pocket:george", "George (Kyutai Pocket v3)", "Male", "en-GB", true},
+        // Kokoro-82M US & UK Presets + v1.1 English extras (Apache 2.0)
+        {"kokoro:af_heart", "Heart (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_bella", "Bella (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_nicole", "Nicole (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_sarah", "Sarah (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_sky", "Sky (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_aoede", "Aoede (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_kore", "Kore (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_nova", "Nova (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_river", "River (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_alloy", "Alloy (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_jessica", "Jessica (Kokoro US)", "Female", "en-US", true},
+        {"kokoro:af_maple", "Maple (Kokoro v1.1 US)", "Female", "en-US", true},
+        {"kokoro:af_sol", "Sol (Kokoro v1.1 US)", "Female", "en-US", true},
+        {"kokoro:bf_emma", "Emma (Kokoro UK)", "Female", "en-GB", true},
+        {"kokoro:bf_lily", "Lily (Kokoro UK)", "Female", "en-GB", true},
+        {"kokoro:bf_alice", "Alice (Kokoro UK)", "Female", "en-GB", true},
+        {"kokoro:bf_isabella", "Isabella (Kokoro UK)", "Female", "en-GB", true},
+        {"kokoro:bf_vale", "Vale (Kokoro v1.1 UK)", "Female", "en-GB", true},
+        {"kokoro:am_michael", "Michael (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_adam", "Adam (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_echo", "Echo (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_eric", "Eric (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_fenrir", "Fenrir (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_liam", "Liam (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_onyx", "Onyx (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_puck", "Puck (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:am_santa", "Santa (Kokoro US)", "Male", "en-US", true},
+        {"kokoro:bm_george", "George (Kokoro UK)", "Male", "en-GB", true},
+        {"kokoro:bm_daniel", "Daniel (Kokoro UK)", "Male", "en-GB", true},
+        {"kokoro:bm_fable", "Fable (Kokoro UK)", "Male", "en-GB", true},
+        {"kokoro:bm_lewis", "Lewis (Kokoro UK)", "Male", "en-GB", true},
+        // Kyutai Pocket TTS v4 (21 CPU-streaming presets)
+        {"pocket:alba", "Alba (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:cosette", "Cosette (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:eponine", "Eponine (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:fantine", "Fantine (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:azelma", "Azelma (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:anna", "Anna (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:eve", "Eve (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:jane", "Jane (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:mary", "Mary (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:vera", "Vera (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:caro_davy", "Caro Davy (Pocket TTS)", "Female", "en-US", true},
+        {"pocket:marius", "Marius (Pocket TTS)", "Male", "en-US", true},
+        {"pocket:javert", "Javert (Pocket TTS)", "Male", "en-US", true},
+        {"pocket:jean", "Jean (Pocket TTS)", "Male", "en-US", true},
+        {"pocket:george", "George (Pocket TTS)", "Male", "en-GB", true},
+        {"pocket:charles", "Charles (Pocket TTS)", "Male", "en-GB", true},
+        {"pocket:michael", "Michael (Pocket TTS)", "Male", "en-US", true},
+        {"pocket:paul", "Paul (Pocket TTS)", "Male", "en-US", true},
+        {"pocket:bill_boerst", "Bill Boerst (Pocket TTS)", "Male", "en-US", true},
+        {"pocket:peter_yearsley", "Peter Yearsley (Pocket TTS)", "Male", "en-GB", true},
+        {"pocket:stuart_bell", "Stuart Bell (Pocket TTS)", "Male", "en-GB", true},
+        // Chatterbox Turbo ONNX (MIT, verified CC0 reference voices)
+        {"chatterbox:clara", "Clara (Chatterbox Turbo)", "Female", "en-US", true},
+        {"chatterbox:elena", "Elena (Chatterbox Turbo)", "Female", "en-US", true},
         {"chatterbox:marcus", "Marcus (Chatterbox Turbo)", "Male", "en-US", true},
         {"chatterbox:julian", "Julian (Chatterbox Turbo)", "Male", "en-US", true},
-        {"qwen3:ryan", "Ryan (Qwen3-TTS 0.6B)", "Male", "en-US", true},
-        {"qwen3:aiden", "Aiden (Qwen3-TTS 0.6B)", "Male", "en-US", true},
-        {"orpheus:leo", "Leo (Orpheus 3B GGUF)", "Male", "en-US", true},
-        {"orpheus:dan", "Dan (Orpheus 3B GGUF)", "Male", "en-US", true},
-    }};
-    for (const auto& ov : kExtraOpenWeight) {
-        out.push_back(ov);
+        // Qwen3-TTS 0.6B CustomVoice (Apache 2.0)
+        {"qwen3:serena", "Serena (Qwen3-TTS)", "Female", "en-US", true},
+        {"qwen3:vivian", "Vivian (Qwen3-TTS)", "Female", "en-US", true},
+        {"qwen3:ono_anna", "Ono Anna (Qwen3-TTS)", "Female", "ja-JP", true},
+        {"qwen3:sohee", "Sohee (Qwen3-TTS)", "Female", "ko-KR", true},
+        {"qwen3:ryan", "Ryan (Qwen3-TTS)", "Male", "en-US", true},
+        {"qwen3:aiden", "Aiden (Qwen3-TTS)", "Male", "en-US", true},
+        {"qwen3:eric", "Eric (Qwen3-TTS)", "Male", "en-US", true},
+        {"qwen3:dylan", "Dylan (Qwen3-TTS)", "Male", "en-US", true},
+        {"qwen3:uncle_fu", "Uncle Fu (Qwen3-TTS)", "Male", "zh-CN", true},
+        // Orpheus 3B Q4_K_M GGUF + SNAC ONNX (Apache 2.0)
+        {"orpheus:tara", "Tara (Orpheus 3B)", "Female", "en-US", true},
+        {"orpheus:leah", "Leah (Orpheus 3B)", "Female", "en-US", true},
+        {"orpheus:jess", "Jess (Orpheus 3B)", "Female", "en-US", true},
+        {"orpheus:mia", "Mia (Orpheus 3B)", "Female", "en-US", true},
+        {"orpheus:zoe", "Zoe (Orpheus 3B)", "Female", "en-US", true},
+        {"orpheus:leo", "Leo (Orpheus 3B)", "Male", "en-US", true},
+        {"orpheus:dan", "Dan (Orpheus 3B)", "Male", "en-US", true},
+        {"orpheus:zac", "Zac (Orpheus 3B)", "Male", "en-US", true},
+    };
+    for (const auto& ov : kAllOpenWeight) {
+        push_unique(ov);
+    }
+
+    // Calibrated cloud neural female voices
+    ProfileStore store;
+    for (const auto& [vid, prof] : store.list_female_profiles()) {
+        if (is_open_weight_local_voice(vid)) continue;
+        std::string loc = "en-US";
+        auto d1 = vid.find('-');
+        if (d1 != std::string::npos) {
+            auto d2 = vid.find('-', d1 + 1);
+            if (d2 != std::string::npos) loc = vid.substr(0, d2);
+        }
+        std::string friendly = prof.display_name.empty() ? vid : prof.display_name;
+        push_unique(VoiceInfo{vid, friendly, "Female", loc, false});
     }
     const std::array<std::pair<const char*, const char*>, 6> kMales{{
         {"en-US-AndrewNeural", "Alex"},
@@ -1082,7 +1158,7 @@ std::vector<VoiceInfo> list_available_voices() {
     }};
     for (const auto& [vid, label] : kMales) {
         std::string s(vid);
-        out.push_back(VoiceInfo{s, label, "Male", s.substr(0, 5), false});
+        push_unique(VoiceInfo{s, label, "Male", s.substr(0, 5), false});
     }
     return out;
 }
