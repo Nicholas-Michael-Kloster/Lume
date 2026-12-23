@@ -225,7 +225,7 @@ class AudioFXTests(unittest.TestCase):
         self.assertTrue(svg_path.exists())
         tree = ET.parse(svg_path)
         self.assertTrue(tree.getroot().tag.endswith("svg"))
-        self.assertIn("Lume 1.0", svg_path.read_text(encoding="utf-8"))
+        self.assertIn("Lume 2.0", svg_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

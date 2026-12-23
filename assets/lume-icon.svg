@@ -1,101 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Lume 1.0 GEM Application Icon">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Lume Application Icon">
   <defs>
-    <linearGradient id="lumeTileBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#090b16"/>
-      <stop offset="52%" stop-color="#13162b"/>
-      <stop offset="100%" stop-color="#211332"/>
+    <linearGradient id="tileBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F2EFEA"/>
     </linearGradient>
-    <radialGradient id="lumeRubyHalo" cx="50%" cy="48%" r="46%">
-      <stop offset="0%" stop-color="#f35670" stop-opacity="0.38"/>
-      <stop offset="55%" stop-color="#f0a3df" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#090b16" stop-opacity="0"/>
+    <radialGradient id="rubySoftGlow" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#F35670" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#F35670" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="lumeCornerAqua" cx="84%" cy="18%" r="38%">
-      <stop offset="0%" stop-color="#5ce1e6" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#090b16" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="lumeTileBorder" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F35670" stop-opacity="0.88"/>
-      <stop offset="52%" stop-color="#FAB2C0" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#5ce1e6" stop-opacity="0.72"/>
-    </linearGradient>
-
     <linearGradient id="gTopBevel" gradientUnits="userSpaceOnUse" x1="24" y1="10" x2="76" y2="18">
-      <stop offset="0%" stop-color="#F35670"/>
+      <stop offset="0%" stop-color="#F45B75"/>
       <stop offset="100%" stop-color="#E63956"/>
     </linearGradient>
     <linearGradient id="gRightWing" gradientUnits="userSpaceOnUse" x1="76" y1="10" x2="95" y2="35">
       <stop offset="0%" stop-color="#DF3350"/>
-      <stop offset="100%" stop-color="#B81D38"/>
+      <stop offset="100%" stop-color="#BD1F3B"/>
     </linearGradient>
     <linearGradient id="gCrownCenter" gradientUnits="userSpaceOnUse" x1="50" y1="18" x2="50" y2="35">
-      <stop offset="0%" stop-color="#FAB2C0"/>
+      <stop offset="0%" stop-color="#FBC0CC"/>
       <stop offset="100%" stop-color="#F58EA3"/>
     </linearGradient>
     <linearGradient id="gOuterPavL" gradientUnits="userSpaceOnUse" x1="10" y1="35" x2="50" y2="92">
       <stop offset="0%" stop-color="#EA4462"/>
-      <stop offset="100%" stop-color="#B91E3C"/>
+      <stop offset="100%" stop-color="#BE203E"/>
     </linearGradient>
     <linearGradient id="gOuterPavR" gradientUnits="userSpaceOnUse" x1="90" y1="35" x2="50" y2="92">
       <stop offset="0%" stop-color="#F05370"/>
-      <stop offset="100%" stop-color="#C32341"/>
+      <stop offset="100%" stop-color="#C62543"/>
     </linearGradient>
     <linearGradient id="gInnerPavL" gradientUnits="userSpaceOnUse" x1="30" y1="35" x2="50" y2="77">
-      <stop offset="0%" stop-color="#F79CAD"/>
+      <stop offset="0%" stop-color="#F8A1B1"/>
       <stop offset="100%" stop-color="#E35874"/>
     </linearGradient>
     <linearGradient id="gInnerPavR" gradientUnits="userSpaceOnUse" x1="68" y1="35" x2="50" y2="77">
       <stop offset="0%" stop-color="#ED738C"/>
       <stop offset="100%" stop-color="#D63E5B"/>
     </linearGradient>
-
-    <filter id="gemGlow" x="-35%" y="-35%" width="170%" height="170%">
-      <feGaussianBlur stdDeviation="4.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <clipPath id="squircleClip">
-      <rect x="28" y="28" width="968" height="968" rx="220"/>
-    </clipPath>
   </defs>
 
-  <g clip-path="url(#squircleClip)">
-    <rect x="28" y="28" width="968" height="968" fill="url(#lumeTileBg)"/>
-    <rect x="28" y="28" width="968" height="968" fill="url(#lumeRubyHalo)"/>
-    <rect x="28" y="28" width="968" height="968" fill="url(#lumeCornerAqua)"/>
+  <!-- Subtle Ubuntu Yaru bottom elevation shadow -->
+  <rect x="36" y="42" width="440" height="440" rx="104" fill="#000000" fill-opacity="0.10"/>
 
-    <!-- Subtle Lume studio stars -->
-    <g transform="translate(178,196)">
-      <polygon points="0,-18 4.5,-4.5 18,0 4.5,4.5 0,18 -4.5,4.5 -18,0 -4.5,-4.5" fill="#f0a3df" opacity="0.82"/>
-    </g>
-    <g transform="translate(842,190)">
-      <polygon points="0,-20 5,-5 20,0 5,5 0,20 -5,5 -20,0 -5,-5" fill="#f2c65e" opacity="0.88"/>
-    </g>
-    <circle cx="182" cy="810" r="6" fill="#5ce1e6" opacity="0.65"/>
-    <circle cx="844" cy="816" r="6" fill="#FAB2C0" opacity="0.62"/>
+  <!-- Light Porcelain Ubuntu Squircle -->
+  <rect x="36" y="34" width="440" height="440" rx="104" fill="url(#tileBg)" stroke="#DDD9D2" stroke-width="4"/>
+  <rect x="36" y="34" width="440" height="440" rx="104" fill="url(#rubySoftGlow)"/>
 
-    <!-- Lume GEM Emblem -->
-    <g transform="translate(512,526) scale(8.15) translate(-50,-51)">
-      <polygon points="50,5 98,35 50,96 2,35" fill="#E63956" opacity="0.22" filter="url(#gemGlow)"/>
-      <path d="M24,10 L76,10 L69,18 L31,18 Z" fill="url(#gTopBevel)"/>
-      <path d="M24,10 L31,18 L19,35 L5,35 Z" fill="#EB4561"/>
-      <path d="M76,10 L95,35 L81,35 L69,18 Z" fill="url(#gRightWing)"/>
-      <path d="M31,18 L50,35 L19,35 Z" fill="#F3879D"/>
-      <path d="M31,18 L69,18 L50,35 Z" fill="url(#gCrownCenter)"/>
-      <path d="M69,18 L81,35 L50,35 Z" fill="#EA637E"/>
-      <path d="M5,35 L19,35 L50,77 L50,92 Z" fill="url(#gOuterPavL)"/>
-      <path d="M81,35 L95,35 L50,92 L50,77 Z" fill="url(#gOuterPavR)"/>
-      <path d="M19,35 L50,35 L50,77 Z" fill="url(#gInnerPavL)"/>
-      <path d="M50,35 L81,35 L50,77 Z" fill="url(#gInnerPavR)"/>
-      <path fill="none" stroke="#FFE0E8" stroke-opacity="0.88" stroke-width="1.25" stroke-linejoin="round"
-            d="M24,10 L76,10 L95,35 L50,92 L5,35 Z M5,35 L95,35 M31,18 L69,18 L81,35 L50,77 L19,35 Z M50,35 L50,77"/>
-      <path fill="none" stroke="#FFE0E8" stroke-opacity="0.46" stroke-width="1.0"
-            d="M31,18 L50,35 M69,18 L50,35"/>
-      <path fill="none" stroke="#3B242E" stroke-width="2.8" stroke-linecap="round"
-            d="M37.8,29.4 Q41.5,23.2 45.2,29.4 M54.8,29.4 Q58.5,23.2 62.2,29.4 M46.9,31.8 Q50.0,36.2 53.1,31.8"/>
-    </g>
+  <!-- Faceted Ruby GEM -->
+  <g transform="translate(256,262) scale(3.45) translate(-50,-51)">
+    <path d="M24,10 L76,10 L69,18 L31,18 Z" fill="url(#gTopBevel)"/>
+    <path d="M24,10 L31,18 L19,35 L5,35 Z" fill="#EB4561"/>
+    <path d="M76,10 L95,35 L81,35 L69,18 Z" fill="url(#gRightWing)"/>
+    <path d="M31,18 L50,35 L19,35 Z" fill="#F3879D"/>
+    <path d="M31,18 L69,18 L50,35 Z" fill="url(#gCrownCenter)"/>
+    <path d="M69,18 L81,35 L50,35 Z" fill="#EA637E"/>
+    <path d="M5,35 L19,35 L50,77 L50,92 Z" fill="url(#gOuterPavL)"/>
+    <path d="M81,35 L95,35 L50,92 L50,77 Z" fill="url(#gOuterPavR)"/>
+    <path d="M19,35 L50,35 L50,77 Z" fill="url(#gInnerPavL)"/>
+    <path d="M50,35 L81,35 L50,77 Z" fill="url(#gInnerPavR)"/>
+    <path fill="none" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.1" stroke-linejoin="round"
+          d="M24,10 L76,10 L95,35 L50,92 L5,35 Z M5,35 L95,35 M31,18 L69,18 L81,35 L50,77 L19,35 Z M50,35 L50,77"/>
+    <path fill="none" stroke="#3B242E" stroke-width="2.7" stroke-linecap="round"
+          d="M37.8,29.4 Q41.5,23.2 45.2,29.4 M54.8,29.4 Q58.5,23.2 62.2,29.4 M46.9,31.8 Q50.0,36.2 53.1,31.8"/>
   </g>
-  <rect x="28" y="28" width="968" height="968" rx="220" fill="none" stroke="url(#lumeTileBorder)" stroke-width="16"/>
 </svg>

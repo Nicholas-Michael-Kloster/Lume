@@ -8,6 +8,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/cursorfont.h>
 #include <X11/keysym.h>
 #ifdef None
 #undef None
@@ -21,7 +22,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,20 +34,26 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace {
 
-// ── Dynamic Cairo + Pango-Cairo C ABI Table (zero compile-time -dev header dependency) ──
+// ── Dynamic Cairo + Pango-Cairo C ABI Table ──────────────────────────────────
 
 struct cairo_surface_t;
 struct cairo_t;
 struct cairo_pattern_t;
 struct PangoLayout;
 struct PangoFontDescription;
+
+struct PangoRectangle {
+    int x;
+    int y;
+    int width;
+    int height;
+};
 
 constexpr int CAIRO_FORMAT_ARGB32 = 0;
 constexpr int CAIRO_LINE_CAP_ROUND = 1;
@@ -62,6 +71,8 @@ struct CairoPangoApi {
     cairo_surface_t* (*cairo_xlib_surface_create)(Display*, Drawable, Visual*, int, int) = nullptr;
     void (*cairo_xlib_surface_set_size)(cairo_surface_t*, int, int) = nullptr;
     cairo_surface_t* (*cairo_image_surface_create)(int, int, int) = nullptr;
+    unsigned char* (*cairo_image_surface_get_data)(cairo_surface_t*) = nullptr;
+    int (*cairo_image_surface_get_stride)(cairo_surface_t*) = nullptr;
     int (*cairo_surface_write_to_png)(cairo_surface_t*, const char*) = nullptr;
     void (*cairo_surface_destroy)(cairo_surface_t*) = nullptr;
     void (*cairo_surface_flush)(cairo_surface_t*) = nullptr;
@@ -104,6 +115,8 @@ struct CairoPangoApi {
     void (*pango_layout_set_ellipsize)(PangoLayout*, int) = nullptr;
     void (*pango_layout_set_spacing)(PangoLayout*, int) = nullptr;
     void (*pango_layout_get_pixel_size)(PangoLayout*, int*, int*) = nullptr;
+    void (*pango_layout_index_to_pos)(PangoLayout*, int, PangoRectangle*) = nullptr;
+    int (*pango_layout_xy_to_index)(PangoLayout*, int, int, int*, int*) = nullptr;
 
     PangoLayout* (*pango_cairo_create_layout)(cairo_t*) = nullptr;
     void (*pango_cairo_show_layout)(cairo_t*, PangoLayout*) = nullptr;
@@ -126,6 +139,8 @@ struct CairoPangoApi {
         return sym(cairo_lib, "cairo_xlib_surface_create", cairo_xlib_surface_create) &&
                sym(cairo_lib, "cairo_xlib_surface_set_size", cairo_xlib_surface_set_size) &&
                sym(cairo_lib, "cairo_image_surface_create", cairo_image_surface_create) &&
+               sym(cairo_lib, "cairo_image_surface_get_data", cairo_image_surface_get_data) &&
+               sym(cairo_lib, "cairo_image_surface_get_stride", cairo_image_surface_get_stride) &&
                sym(cairo_lib, "cairo_surface_write_to_png", cairo_surface_write_to_png) &&
                sym(cairo_lib, "cairo_surface_destroy", cairo_surface_destroy) &&
                sym(cairo_lib, "cairo_surface_flush", cairo_surface_flush) &&
@@ -165,6 +180,8 @@ struct CairoPangoApi {
                sym(pango_lib, "pango_layout_set_ellipsize", pango_layout_set_ellipsize) &&
                sym(pango_lib, "pango_layout_set_spacing", pango_layout_set_spacing) &&
                sym(pango_lib, "pango_layout_get_pixel_size", pango_layout_get_pixel_size) &&
+               sym(pango_lib, "pango_layout_index_to_pos", pango_layout_index_to_pos) &&
+               sym(pango_lib, "pango_layout_xy_to_index", pango_layout_xy_to_index) &&
                sym(pangocairo_lib, "pango_cairo_create_layout", pango_cairo_create_layout) &&
                sym(pangocairo_lib, "pango_cairo_show_layout", pango_cairo_show_layout) &&
                sym(gobj_lib, "g_object_unref", g_object_unref);
@@ -184,32 +201,37 @@ constexpr Color hex_rgb(uint32_t hex, double alpha = 1.0) noexcept {
     };
 }
 
-// Studio Midnight-Ruby WCAG >= 4.5:1 Palette
-constexpr Color kBg        = hex_rgb(0x111322);
-constexpr Color kBgHeader  = hex_rgb(0x0c0e1a);
-constexpr Color kBgCard    = hex_rgb(0x191c30);
-constexpr Color kBgInput   = hex_rgb(0x222640);
-constexpr Color kBgHover   = hex_rgb(0x2d3354);
-constexpr Color kBgPlot    = hex_rgb(0x0d0f1c);
-constexpr Color kBorder    = hex_rgb(0x2a3050);
-constexpr Color kFg        = hex_rgb(0xf2f4fc);
-constexpr Color kFgMuted   = hex_rgb(0x9ba3c7);
-constexpr Color kAccent    = hex_rgb(0xf35670);
-constexpr Color kAccentHov = hex_rgb(0xff6b84);
-constexpr Color kIndigo    = hex_rgb(0x6c8cff);
-constexpr Color kPurple    = hex_rgb(0xc084fc);
-constexpr Color kEmerald   = hex_rgb(0x1f6f54);
-constexpr Color kSpeakHl   = hex_rgb(0x28325e);
-constexpr Color kWhite     = hex_rgb(0xffffff);
+// ── Ubuntu / Libadwaita Light & Minimal Palette ──────────────────────────────
+constexpr Color kBg            = hex_rgb(0xF6F5F4);  // Ubuntu warm light canvas
+constexpr Color kBgHeader      = hex_rgb(0xFAFAFA);  // Unified light HeaderBar
+constexpr Color kBgCard        = hex_rgb(0xFFFFFF);  // Crisp white paper surface
+constexpr Color kBgCardIdle    = hex_rgb(0xFCFCFB);  // Quiet unfocused paper
+constexpr Color kBgPlot        = hex_rgb(0xFAF9F7);  // Light acoustic graph canvas
+constexpr Color kBgControl     = hex_rgb(0xECEAE6);  // Soft stone pill control
+constexpr Color kBgHover       = hex_rgb(0xE1DED8);  // Tactile hover state
+constexpr Color kBgSegTrack    = hex_rgb(0xEAE7E2);  // Segmented switcher capsule
+constexpr Color kBorder        = hex_rgb(0xDFDCD6);  // Subtle hairline border
+constexpr Color kBorderStrong  = hex_rgb(0xCFCBC3);  // Active pill / modal border
+constexpr Color kFg            = hex_rgb(0x1E1E20);  // Warm deep charcoal ink
+constexpr Color kFgMuted       = hex_rgb(0x6B6A70);  // Calm secondary ink
+constexpr Color kFgPlaceholder = hex_rgb(0x9A999F);  // Gentle placeholder text
+constexpr Color kAccent        = hex_rgb(0xE34560);  // Faceted Ruby primary accent
+constexpr Color kAccentHov     = hex_rgb(0xCF3650);  // Ruby hover
+constexpr Color kFocusHalo     = hex_rgb(0xE34560, 0.16);
+constexpr Color kSelectionBg   = hex_rgb(0xFCE8EC);  // Soft rose selection wash
+constexpr Color kSpeakHl       = hex_rgb(0xFDF0F2);  // Active spoken sentence highlight
+constexpr Color kWhite         = hex_rgb(0xFFFFFF);
 
+constexpr double kHeaderHeight = 46.0;
+constexpr const char* kEditorFont = "Ubuntu Sans, Cantarell, Sans 12";
 constexpr const char* kPlaceholderText =
-    "Paste or type text here, or click Open Book (.txt, .md, .epub, .pdf) to begin reading aloud with sub-second startup and real-time 5-band equalization.";
+    "Click here to type or paste text, or open a book...";
 
 constexpr std::array<const char*, 4> kAuditionLines{{
-    "Good evening. Starlight gathers gently over the quiet hills while our story begins.",
-    "Precision and warmth together turn plain text into an effortless midnight broadcast.",
-    "Notice the velvet room air, the crisp articulation, and the smooth studio presence.",
-    "Every voice can be sculpted, saved, and shared right inside Lume Studio.",
+    "Clear light and balanced warmth make long chapters effortless to listen to.",
+    "Drag any point along the curve to shape warmth, presence, and air in real time.",
+    "Every voice profile remembers your preferred balance automatically.",
+    "Subtle room air keeps spoken consonants natural at low volume.",
 }};
 
 struct Rect {
@@ -217,6 +239,14 @@ struct Rect {
     [[nodiscard]] bool contains(double px, double py) const noexcept {
         return px >= x && px <= (x + w) && py >= y && py <= (y + h);
     }
+};
+
+struct MotifWmHints {
+    unsigned long flags;
+    unsigned long functions;
+    unsigned long decorations;
+    long input_mode;
+    unsigned long status;
 };
 
 std::string run_cmd_capture(const std::vector<std::string>& argv) {
@@ -275,15 +305,45 @@ std::string to_lower_gui(std::string_view sv) {
     return out;
 }
 
-void utf8_pop_back(std::string& s) {
-    if (s.empty()) return;
-    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0U) == 0x80U) {
-        s.pop_back();
-    }
-    if (!s.empty()) s.pop_back();
+bool is_utf8_cont(unsigned char c) noexcept {
+    return (c & 0xC0U) == 0x80U;
 }
 
-// ── Native C++20 Lume Studio Application ─────────────────────────────────────
+size_t utf8_clamp_pos(const std::string& s, size_t pos) noexcept {
+    pos = std::min(pos, s.size());
+    while (pos > 0 && is_utf8_cont(static_cast<unsigned char>(s[pos]))) {
+        --pos;
+    }
+    return pos;
+}
+
+size_t utf8_prev_pos(const std::string& s, size_t pos) noexcept {
+    pos = utf8_clamp_pos(s, pos);
+    if (pos == 0) return 0;
+    --pos;
+    while (pos > 0 && is_utf8_cont(static_cast<unsigned char>(s[pos]))) {
+        --pos;
+    }
+    return pos;
+}
+
+size_t utf8_next_pos(const std::string& s, size_t pos) noexcept {
+    pos = utf8_clamp_pos(s, pos);
+    if (pos >= s.size()) return s.size();
+    ++pos;
+    while (pos < s.size() && is_utf8_cont(static_cast<unsigned char>(s[pos]))) {
+        ++pos;
+    }
+    return pos;
+}
+
+void utf8_pop_back(std::string& s) {
+    if (s.empty()) return;
+    size_t prev = utf8_prev_pos(s, s.size());
+    s.erase(prev);
+}
+
+// ── Minimal Light Ubuntu C++20 Lume Application ──────────────────────────────
 
 class LumeStudioGui {
 public:
@@ -292,7 +352,7 @@ public:
             throw std::runtime_error("Could not load libcairo.so.2 / libpangocairo-1.0.so.0");
         }
         wakeup_fd_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-        backend_info_ = lume::query_compute_backend();
+        last_caret_reset_ = std::chrono::steady_clock::now();
 
         init_voices_and_state();
         wire_audio_callbacks();
@@ -314,21 +374,21 @@ public:
         dropdown_open_ = DropdownKind::None;
     }
 
-    // Render offscreen PNGs for deterministic verification & screenshot testing
     bool render_headless_screenshots(const std::string& reader_png, const std::string& studio_png) {
-        width_ = 1040;
-        height_ = 720;
+        width_ = 980;
+        height_ = 660;
+        window_focused_ = true;
+        focus_field_ = FocusField::Editor;
+        reset_caret_blink();
+
         if (!has_user_text_) {
             set_editor_text(
-                "Chapter 1. The Geometry of Low-Latency Voice\n\n"
-                "Starlight gathers gently over the quiet hills while Lume 2.0 synthesizes the opening sentence "
-                "in under four hundred milliseconds. Subsequent sentences stream ahead through a lock-free C++20 "
-                "prefetch queue while the real-time five-band biquad equalizer shapes warmth, body, presence, and air.\n\n"
-                "Click any sentence while listening to jump directly to that thought, or pause and resume at the exact syllable.");
+                "Chapter 1. Clear Light and Spoken Prose\n\n"
+                "Lume synthesizes the opening sentence in under four hundred milliseconds while subsequent "
+                "paragraphs stream ahead quietly in memory. Shape warmth, body, presence, and air in real time "
+                "without interrupting the voice.\n\n"
+                "Click anywhere in the page to edit, or click any sentence while listening to jump directly there.");
             rebuild_reader_chunks();
-            active_speak_chunk_ = 0;
-            progress_pct_ = 34.0;
-            status_text_ = "Speaking 1/3 · Starlight gathers gently over the quiet hills...";
         }
 
         auto save_view = [&](bool studio, const std::string& out_path) -> bool {
@@ -357,20 +417,21 @@ public:
         }
         screen_ = DefaultScreen(display_);
         Window root = RootWindow(display_, screen_);
-        width_ = 1040;
-        height_ = 720;
+        width_ = 980;
+        height_ = 660;
 
         XSetWindowAttributes swa{};
-        swa.background_pixel = 0x111322;
+        swa.background_pixel = 0xF6F5F4;
         swa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask |
-                         PointerMotionMask | StructureNotifyMask | FocusChangeMask;
+                         PointerMotionMask | StructureNotifyMask | FocusChangeMask | LeaveWindowMask;
 
         window_ = XCreateWindow(
-            display_, root, 120, 80,
+            display_, root, 180, 110,
             static_cast<unsigned int>(width_), static_cast<unsigned int>(height_),
             0, CopyFromParent, InputOutput, CopyFromParent,
             CWBackPixel | CWEventMask, &swa);
 
+        init_x11_cursors();
         setup_x11_window_metadata();
         XMapWindow(display_, window_);
 
@@ -401,7 +462,8 @@ public:
             }
 
             bool animating = engine_.is_playing() || preview_engine_.is_playing();
-            int timeout_ms = animating ? 16 : (auto_quit_ms > 0 ? 40 : -1);
+            bool blinking_caret = window_focused_ && has_active_text_focus();
+            int timeout_ms = animating ? 16 : (auto_quit_ms > 0 ? 40 : (blinking_caret ? 500 : -1));
             if (auto_quit_ms > 0 && elapsed_ms >= auto_quit_ms) {
                 break;
             }
@@ -416,7 +478,7 @@ public:
                 while (::read(wakeup_fd_, &val, sizeof(val)) > 0) {}
                 needs_redraw_ = true;
             }
-            if (animating) {
+            if (animating || (rc == 0 && blinking_caret)) {
                 needs_redraw_ = true;
             }
             if (auto_quit_ms > 0) {
@@ -431,8 +493,9 @@ public:
 
 private:
     enum class DropdownKind { None, Voice, Speed, Fx, Chapter, EqCurve };
-    enum class FocusField { Editor, StudioSearch, LibrarySearch, PresetName };
-    enum class DragTarget { None, EqCanvas, EqSlider0, EqSlider1, EqSlider2, EqSlider3, EqSlider4, Pitch, Pace, Volume };
+    enum class FocusField { None, Editor, LibrarySearch, PresetName };
+    enum class DragTarget { None, EqCanvas, Pitch, Pace, Volume };
+    enum class CursorKind { Arrow, IBeam, Hand, ResizeNWSE, ResizeNESW, ResizeWE, ResizeNS };
 
     struct VoiceOption {
         std::string label;
@@ -463,7 +526,6 @@ private:
     };
 
     CairoPangoApi api_{};
-    lume::ComputeBackendInfo backend_info_{};
     lume::ProfileStore store_{};
     lume::ProgressStore progress_{};
     lume::AudioEngine engine_{};
@@ -474,15 +536,28 @@ private:
     Window window_ = 0;
     Atom wm_delete_ = 0;
     cairo_surface_t* win_surface_ = nullptr;
-    int width_ = 1040;
-    int height_ = 720;
+    int width_ = 980;
+    int height_ = 660;
     int wakeup_fd_ = -1;
     bool needs_redraw_ = true;
+    bool window_focused_ = true;
+    bool window_maximized_ = false;
+    Time last_header_click_time_ = 0;
+    bool close_requested_ = false;
+
+    Cursor cur_arrow_ = 0;
+    Cursor cur_ibeam_ = 0;
+    Cursor cur_hand_ = 0;
+    Cursor cur_nwse_ = 0;
+    Cursor cur_nesw_ = 0;
+    Cursor cur_we_ = 0;
+    Cursor cur_ns_ = 0;
+    CursorKind active_cursor_ = CursorKind::Arrow;
 
     std::mutex ev_mtx_;
     std::deque<UiEvent> ev_queue_;
 
-    // Studio / Reader application state
+    // UI state
     bool studio_mode_ = false;
     bool library_modal_open_ = false;
     bool preset_modal_open_ = false;
@@ -493,6 +568,7 @@ private:
     int dropdown_scroll_ = 0;
 
     FocusField focus_field_ = FocusField::Editor;
+    std::chrono::steady_clock::time_point last_caret_reset_;
     DragTarget drag_target_ = DragTarget::None;
     int drag_eq_band_ = -1;
     int hover_eq_band_ = -1;
@@ -500,25 +576,21 @@ private:
 
     std::vector<lume::VoiceInfo> raw_voices_;
     std::vector<VoiceOption> all_voice_opts_;
-    std::vector<VoiceOption> filtered_voice_opts_;
     int selected_voice_idx_ = 0;
 
     bool fx_enabled_ = true;
     lume::VoiceProfile active_tuning_{};
     int reader_speed_offset_pct_ = 0;
-    std::string reader_speed_label_ = "+0%";
-    std::string status_text_ = "Ready";
-    std::string studio_status_text_ = "Ready";
+    std::string reader_speed_label_ = "1.0x";
+    std::string status_text_;
     double progress_pct_ = 0.0;
     size_t audition_idx_ = 0;
-    std::string last_audition_line_ = kAuditionLines[0];
 
-    std::string studio_search_query_;
-    bool female_only_ = false;
-
-    // Editor & live sentence state
+    // Editor, cursor, selection & live sentence state
     bool has_user_text_ = false;
     std::string editor_text_;
+    size_t editor_cursor_ = 0;
+    bool editor_select_all_ = false;
     std::vector<lume::SpeechChunk> reader_chunks_;
     std::optional<size_t> active_speak_chunk_;
     double reader_scroll_y_ = 0.0;
@@ -535,19 +607,38 @@ private:
     int library_scroll_ = 0;
     std::string preset_name_input_;
 
-    // Frame hitboxes populated during draw_frame()
+    // Frame hitboxes
     std::vector<ButtonHit> buttons_;
     std::vector<SentenceHit> sentence_hits_;
     Rect eq_canvas_rect_{};
-    std::array<Rect, lume::kNumEqBands> eq_slider_rects_{};
     Rect pitch_slider_rect_{};
     Rect pace_slider_rect_{};
     Rect vol_slider_rect_{};
     Rect bookmark_strip_rect_{};
     Rect reader_card_rect_{};
-    Rect studio_search_rect_{};
+    Rect reader_vp_rect_{};
+    Rect library_search_rect_{};
     Rect library_list_rect_{};
+    Rect preset_input_rect_{};
     std::vector<Rect> dropdown_item_rects_;
+
+    bool has_active_text_focus() const noexcept {
+        if (preset_modal_open_) return focus_field_ == FocusField::PresetName;
+        if (library_modal_open_) return focus_field_ == FocusField::LibrarySearch;
+        if (!studio_mode_ && !engine_.is_playing()) return focus_field_ == FocusField::Editor;
+        return false;
+    }
+
+    void reset_caret_blink() noexcept {
+        last_caret_reset_ = std::chrono::steady_clock::now();
+    }
+
+    bool is_caret_visible_now() const noexcept {
+        if (!window_focused_ || !has_active_text_focus()) return false;
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - last_caret_reset_).count();
+        return ((ms / 500) % 2) == 0;
+    }
 
     void post_ui_event(UiEvent ev) {
         {
@@ -592,8 +683,10 @@ private:
             switch (ev.type) {
                 case UiEvent::Chunk:
                     active_speak_chunk_ = (ev.idx > 0) ? std::optional<size_t>(ev.idx - 1) : std::nullopt;
-                    progress_pct_ = (ev.total > 0) ? (100.0 * static_cast<double>(ev.idx) / static_cast<double>(ev.total)) : 0.0;
-                    status_text_ = "Speaking " + std::to_string(ev.idx) + "/" + std::to_string(ev.total) + "  |  " + ev.text;
+                    progress_pct_ = (ev.total > 0)
+                        ? (100.0 * static_cast<double>(ev.idx) / static_cast<double>(ev.total))
+                        : 0.0;
+                    status_text_ = std::to_string(ev.idx) + " / " + std::to_string(ev.total);
                     break;
                 case UiEvent::Done:
                     active_speak_chunk_.reset();
@@ -602,18 +695,17 @@ private:
                         start_playback_from(0);
                     } else {
                         progress_pct_ = 0.0;
-                        status_text_ = chapters_.empty() ? "Done" : "Book complete";
+                        status_text_.clear();
                     }
                     break;
                 case UiEvent::Error:
                     active_speak_chunk_.reset();
-                    status_text_ = "Error: " + ev.text;
+                    status_text_ = ev.text;
                     break;
                 case UiEvent::PreviewDone:
-                    studio_status_text_ = "Ready";
                     break;
                 case UiEvent::PreviewError:
-                    studio_status_text_ = "Error: " + ev.text;
+                    status_text_ = ev.text;
                     break;
             }
         }
@@ -626,8 +718,8 @@ private:
     }
 
     void rebuild_voice_options(bool keep_current) {
-        std::string prev_label = (keep_current && selected_voice_idx_ < static_cast<int>(filtered_voice_opts_.size()))
-            ? filtered_voice_opts_[selected_voice_idx_].label
+        std::string prev_label = (keep_current && selected_voice_idx_ < static_cast<int>(all_voice_opts_.size()))
+            ? all_voice_opts_[static_cast<size_t>(selected_voice_idx_)].label
             : "";
 
         all_voice_opts_.clear();
@@ -642,9 +734,7 @@ private:
             std::string disp = v.friendly_name;
             auto dit = disp_names.find(v.short_name);
             if (dit != disp_names.end()) disp = dit->second;
-            std::string lbl = v.is_native
-                ? ("* " + disp)
-                : ((v.short_name == pref_id ? "* " : "") + disp + " (" + v.locale + ")");
+            std::string lbl = v.is_native ? disp : (disp + " (" + v.locale + ")");
 
             VoiceOption opt{lbl, v.short_name, v.gender, false, ""};
             if (v.short_name == pref_id && !pref_opt) {
@@ -660,7 +750,7 @@ private:
         for (auto& n : natives) all_voice_opts_.push_back(std::move(n));
         for (const auto& [cname, cprof] : store_.list_custom_profiles()) {
             all_voice_opts_.push_back(VoiceOption{
-                "+ " + cname + " (Preset)",
+                cname,
                 cprof.voice_id,
                 "Female",
                 true,
@@ -669,42 +759,23 @@ private:
         }
         for (auto& n : neurals) all_voice_opts_.push_back(std::move(n));
 
-        apply_voice_filter(prev_label);
-    }
-
-    void apply_voice_filter(const std::string& preferred_label = "") {
-        std::string q = to_lower_gui(studio_search_query_);
-        filtered_voice_opts_.clear();
-        for (const auto& opt : all_voice_opts_) {
-            if (female_only_ && opt.gender != "Female") continue;
-            if (!q.empty() && to_lower_gui(opt.label).find(q) == std::string::npos &&
-                to_lower_gui(opt.voice_id).find(q) == std::string::npos) {
-                continue;
-            }
-            filtered_voice_opts_.push_back(opt);
-        }
-        if (filtered_voice_opts_.empty() && !all_voice_opts_.empty()) {
-            filtered_voice_opts_.push_back(all_voice_opts_.front());
-        }
-
         selected_voice_idx_ = 0;
-        if (!preferred_label.empty()) {
-            for (size_t i = 0; i < filtered_voice_opts_.size(); ++i) {
-                if (filtered_voice_opts_[i].label == preferred_label) {
+        if (!prev_label.empty()) {
+            for (size_t i = 0; i < all_voice_opts_.size(); ++i) {
+                if (all_voice_opts_[i].label == prev_label) {
                     selected_voice_idx_ = static_cast<int>(i);
                     break;
                 }
             }
         }
         load_selected_voice_profile();
-        status_text_ = "Ready  |  " + std::to_string(all_voice_opts_.size()) + " voices";
     }
 
     const VoiceOption& current_voice_opt() const {
-        static const VoiceOption kFallback{"* Zoe x Natasha (Native 3D)", "ZoeNatasha-3D", "Female", false, ""};
-        if (filtered_voice_opts_.empty()) return kFallback;
-        int idx = std::clamp(selected_voice_idx_, 0, static_cast<int>(filtered_voice_opts_.size()) - 1);
-        return filtered_voice_opts_[static_cast<size_t>(idx)];
+        static const VoiceOption kFallback{"Zoe x Natasha (Native 3D)", "ZoeNatasha-3D", "Female", false, ""};
+        if (all_voice_opts_.empty()) return kFallback;
+        int idx = std::clamp(selected_voice_idx_, 0, static_cast<int>(all_voice_opts_.size()) - 1);
+        return all_voice_opts_[static_cast<size_t>(idx)];
     }
 
     void load_selected_voice_profile() {
@@ -734,8 +805,25 @@ private:
     void set_editor_text(std::string txt) {
         editor_text_ = std::move(txt);
         has_user_text_ = !editor_text_.empty();
+        editor_cursor_ = editor_text_.size();
+        editor_select_all_ = false;
         reader_scroll_y_ = 0.0;
         rebuild_reader_chunks();
+        reset_caret_blink();
+    }
+
+    void insert_at_editor_cursor(std::string_view piece) {
+        if (piece.empty()) return;
+        if (!has_user_text_ || editor_select_all_) {
+            editor_text_.clear();
+            editor_cursor_ = 0;
+            editor_select_all_ = false;
+        }
+        editor_cursor_ = utf8_clamp_pos(editor_text_, editor_cursor_);
+        editor_text_.insert(editor_cursor_, piece.data(), piece.size());
+        editor_cursor_ += piece.size();
+        has_user_text_ = !editor_text_.empty();
+        reset_caret_blink();
     }
 
     void rebuild_reader_chunks() {
@@ -751,12 +839,8 @@ private:
         if (engine_.is_playing()) {
             if (engine_.is_paused()) {
                 engine_.resume();
-                status_text_ = "Resumed playback";
             } else {
                 engine_.pause();
-                size_t cur = engine_.current_chunk_index() + 1;
-                size_t tot = std::max<size_t>(1, engine_.total_chunks());
-                status_text_ = "Paused at " + std::to_string(cur) + "/" + std::to_string(tot) + " (press Play to resume)";
             }
             needs_redraw_ = true;
             return;
@@ -767,16 +851,14 @@ private:
     void start_playback_from(size_t chunk_index) {
         preview_engine_.stop();
         if (!has_user_text_ || editor_text_.empty()) {
-            status_text_ = "Paste text or click Open Book first";
+            focus_field_ = FocusField::Editor;
+            reset_caret_blink();
             needs_redraw_ = true;
             return;
         }
         rebuild_reader_chunks();
-        if (reader_chunks_.empty()) {
-            status_text_ = "No readable sentences found";
-            needs_redraw_ = true;
-            return;
-        }
+        if (reader_chunks_.empty()) return;
+
         sync_dsp_from_tuning();
         const auto& opt = current_voice_opt();
         int eff_rate = fx_enabled_
@@ -784,7 +866,6 @@ private:
             : reader_speed_offset_pct_;
         int eff_pitch = fx_enabled_ ? active_tuning_.pitch_hz : 0;
 
-        status_text_ = "Synthesizing lead-in sentence...";
         active_speak_chunk_ = std::min(chunk_index, reader_chunks_.size() - 1);
         engine_.play_text(editor_text_, opt.voice_id, eff_rate, eff_pitch, 0, 0, *active_speak_chunk_);
         needs_redraw_ = true;
@@ -795,7 +876,7 @@ private:
         preview_engine_.stop();
         active_speak_chunk_.reset();
         progress_pct_ = 0.0;
-        status_text_ = "Ready";
+        status_text_.clear();
         needs_redraw_ = true;
     }
 
@@ -819,6 +900,7 @@ private:
         filter_library_entries();
         library_modal_open_ = true;
         focus_field_ = FocusField::LibrarySearch;
+        reset_caret_blink();
         needs_redraw_ = true;
     }
 
@@ -835,7 +917,7 @@ private:
     }
 
     void browse_file_dialog(bool directory) {
-        std::vector<std::string> cmd{"zenity", "--file-selection", "--title=Lume - Open Book"};
+        std::vector<std::string> cmd{"zenity", "--file-selection", "--title=Open Book"};
         if (directory) {
             cmd.emplace_back("--directory");
         } else {
@@ -854,17 +936,11 @@ private:
         if (path.empty()) return;
         stop_playback();
         auto loaded = lume::BookLoader::load(path);
-        if (loaded.empty()) {
-            status_text_ = "Could not extract chapters from " + std::filesystem::path(path).filename().string();
-            needs_redraw_ = true;
-            return;
-        }
+        if (loaded.empty()) return;
         book_path_ = path;
         chapters_ = std::move(loaded);
         int saved = progress_.get_chapter(path);
         select_chapter(std::clamp(saved, 0, static_cast<int>(chapters_.size()) - 1));
-        status_text_ = "Loaded " + std::filesystem::path(path).filename().string() +
-                       " (" + std::to_string(chapters_.size()) + " chapters)";
         needs_redraw_ = true;
     }
 
@@ -873,62 +949,26 @@ private:
         stop_playback();
         chapter_idx_ = std::clamp(idx, 0, static_cast<int>(chapters_.size()) - 1);
         set_editor_text(chapters_[static_cast<size_t>(chapter_idx_)].text);
+        editor_cursor_ = 0;
         if (!book_path_.empty()) {
             progress_.save_chapter(book_path_, chapter_idx_);
         }
     }
 
-    // ── Studio & EQ Actions ──────────────────────────────────────────────────
-
     void preview_tuned() {
         engine_.stop();
-        last_audition_line_ = kAuditionLines[audition_idx_ % kAuditionLines.size()];
+        if (preview_engine_.is_playing()) {
+            preview_engine_.stop();
+            needs_redraw_ = true;
+            return;
+        }
+        const char* line = kAuditionLines[audition_idx_ % kAuditionLines.size()];
         ++audition_idx_;
         sync_dsp_from_tuning();
         const auto& opt = current_voice_opt();
         int r = fx_enabled_ ? active_tuning_.rate_pct : 0;
         int p = fx_enabled_ ? active_tuning_.pitch_hz : 0;
-        studio_status_text_ = fx_enabled_
-            ? ("Previewing Tuned (" + active_tuning_.effect + ")...")
-            : "Previewing (EQ & FX bypassed)...";
-        preview_engine_.play_text(last_audition_line_, opt.voice_id, r, p, 0, 0, 0);
-        needs_redraw_ = true;
-    }
-
-    void compare_raw() {
-        engine_.stop();
-        preview_engine_.dsp().set_enabled(false);
-        const auto& opt = current_voice_opt();
-        studio_status_text_ = "Comparing Raw (0 dB, Dry)...";
-        preview_engine_.play_text(last_audition_line_, opt.voice_id, 0, 0, 0, 0, 0);
-        needs_redraw_ = true;
-    }
-
-    void sing_theme() {
-        engine_.stop();
-        sync_dsp_from_tuning();
-        studio_status_text_ = "Singing Zoe 44.1 kHz 3D soprano theme (" + active_tuning_.effect + ")...";
-        auto song = lume::synthesize_zoe_song_theme("zoe", true);
-        preview_engine_.play_buffer(std::move(song), "Zoe Soprano Theme");
-        needs_redraw_ = true;
-    }
-
-    void roll_surprise_me() {
-        static std::mt19937 rng{std::random_device{}()};
-        std::vector<std::string> fx_keys;
-        for (const auto& [k, _] : store_.list_effect_presets()) {
-            if (k != "flat") fx_keys.push_back(k);
-        }
-        std::uniform_real_distribution<double> db_dist(-4.5, 5.5);
-        for (size_t i = 0; i < lume::kNumEqBands; ++i) {
-            active_tuning_.eq[i] = std::round(db_dist(rng) * 2.0) / 2.0;
-        }
-        if (!fx_keys.empty()) {
-            active_tuning_.effect = fx_keys[rng() % fx_keys.size()];
-        }
-        fx_enabled_ = true;
-        sync_dsp_from_tuning();
-        studio_status_text_ = "Rolled creative EQ + " + active_tuning_.effect + " blend (live!)";
+        preview_engine_.play_text(line, opt.voice_id, r, p, 0, 0, 0);
         needs_redraw_ = true;
     }
 
@@ -949,13 +989,26 @@ private:
         api_.cairo_close_path(cr);
     }
 
-    void fill_card(cairo_t* cr, Rect r, Color fill, Color border, double radius = 10.0) {
+    void fill_card(cairo_t* cr, Rect r, Color fill, Color border, double radius = 10.0, double border_w = 1.0) {
         rounded_rect_path(cr, r, radius);
         set_color(cr, fill);
         api_.cairo_fill_preserve(cr);
         set_color(cr, border);
-        api_.cairo_set_line_width(cr, 1.0);
+        api_.cairo_set_line_width(cr, border_w);
         api_.cairo_stroke(cr);
+    }
+
+    void draw_focus_card(cairo_t* cr, Rect r, bool focused, double radius = 10.0) {
+        if (focused && window_focused_) {
+            Rect halo{r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0};
+            rounded_rect_path(cr, halo, radius + 2.0);
+            set_color(cr, kFocusHalo);
+            api_.cairo_set_line_width(cr, 4.0);
+            api_.cairo_stroke(cr);
+            fill_card(cr, r, kBgCard, kAccent, radius, 1.8);
+        } else {
+            fill_card(cr, r, kBgCardIdle, kBorder, radius, 1.0);
+        }
     }
 
     std::pair<int, int> draw_text(
@@ -967,7 +1020,7 @@ private:
         Color color,
         int max_width_px = -1,
         bool ellipsize = false,
-        int line_spacing_px = 3) {
+        int line_spacing_px = 4) {
         PangoLayout* layout = api_.pango_cairo_create_layout(cr);
         PangoFontDescription* desc = api_.pango_font_description_from_string(font_desc_str);
         api_.pango_layout_set_font_description(layout, desc);
@@ -999,7 +1052,7 @@ private:
         std::string_view text,
         const char* font_desc_str,
         int max_width_px = -1,
-        int line_spacing_px = 3) {
+        int line_spacing_px = 4) {
         PangoLayout* layout = api_.pango_cairo_create_layout(cr);
         PangoFontDescription* desc = api_.pango_font_description_from_string(font_desc_str);
         api_.pango_layout_set_font_description(layout, desc);
@@ -1016,44 +1069,57 @@ private:
         return {pw, ph};
     }
 
+    void draw_chevron_down(cairo_t* cr, double cx, double cy, Color c) {
+        api_.cairo_new_path(cr);
+        api_.cairo_move_to(cr, cx - 3.6, cy - 1.6);
+        api_.cairo_line_to(cr, cx, cy + 2.2);
+        api_.cairo_line_to(cr, cx + 3.6, cy - 1.6);
+        set_color(cr, c);
+        api_.cairo_set_line_width(cr, 1.5);
+        api_.cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        api_.cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        api_.cairo_stroke(cr);
+    }
+
     void draw_button(
         cairo_t* cr,
         const std::string& id,
         Rect r,
         std::string_view label,
-        Color bg,
-        Color fg,
-        bool bold,
+        bool primary,
         std::function<void()> on_click,
+        bool chevron = false,
         bool register_hit = true) {
         bool hovered = register_hit && dropdown_open_ == DropdownKind::None &&
                        !library_modal_open_ && !preset_modal_open_ && r.contains(mouse_x_, mouse_y_);
-        Color eff_bg = hovered
-            ? ((std::fabs(bg.r - kAccent.r) < 0.05) ? kAccentHov : kBgHover)
-            : bg;
-        rounded_rect_path(cr, r, 8.0);
-        set_color(cr, eff_bg);
-        api_.cairo_fill_preserve(cr);
-        set_color(cr, (std::fabs(bg.r - kAccent.r) < 0.05) ? kAccent : kBorder);
-        api_.cairo_set_line_width(cr, 1.0);
-        api_.cairo_stroke(cr);
+        Color bg = primary ? (hovered ? kAccentHov : kAccent) : (hovered ? kBgHover : kBgControl);
+        Color fg = primary ? kWhite : kFg;
 
-        const char* font = bold ? "Sans Bold 10" : "Sans 9.5";
-        auto [tw, th] = measure_text(cr, label, font);
-        double tx = r.x + std::max(6.0, (r.w - tw) * 0.5);
-        double ty = r.y + (r.h - th) * 0.5;
-        draw_text(cr, label, tx, ty, font, fg, static_cast<int>(r.w - 10), true);
+        rounded_rect_path(cr, r, 8.0);
+        set_color(cr, bg);
+        api_.cairo_fill(cr);
+
+        const char* font = primary ? "Ubuntu Sans, Sans Bold 10" : "Ubuntu Sans, Sans 10";
+        if (chevron) {
+            draw_text(cr, label, r.x + 12.0, r.y + (r.h - 16.0) * 0.5, font, fg, static_cast<int>(r.w - 30.0), true);
+            draw_chevron_down(cr, r.x + r.w - 13.0, r.y + r.h * 0.5, kFgMuted);
+        } else {
+            auto [tw, th] = measure_text(cr, label, font);
+            double tx = r.x + std::max(8.0, (r.w - tw) * 0.5);
+            double ty = r.y + (r.h - th) * 0.5;
+            draw_text(cr, label, tx, ty, font, fg, static_cast<int>(r.w - 12), true);
+        }
 
         if (register_hit) {
             buttons_.push_back(ButtonHit{id, r, std::move(on_click)});
         }
     }
 
-    void draw_lume_gem_emblem(cairo_t* cr, double x, double y, double sz) {
-        fill_card(cr, Rect{x, y, sz, sz}, hex_rgb(0x13162b), kAccent, sz * 0.22);
-        double s = (sz * 0.80) / 100.0;
-        double ox = x + (sz - 100.0 * s) * 0.5;
-        double oy = y + (sz - 98.0 * s) * 0.5;
+    // Standalone Faceted Ruby GEM (no dark square box; replaces centered "Lume" title lettering)
+    void draw_bare_gem(cairo_t* cr, double x, double y, double sz) {
+        double s = sz / 96.0;
+        double ox = x + (sz - 96.0 * s) * 0.5 - 2.0 * s;
+        double oy = y + (sz - 88.0 * s) * 0.5 - 6.0 * s;
         auto pt = [&](double gx, double gy) -> std::pair<double, double> {
             return {ox + gx * s, oy + gy * s};
         };
@@ -1073,17 +1139,32 @@ private:
         poly({{24, 10}, {76, 10}, {69, 18}, {31, 18}}, hex_rgb(0xF35670));
         poly({{24, 10}, {31, 18}, {19, 35}, {5, 35}}, hex_rgb(0xEB4561));
         poly({{76, 10}, {95, 35}, {81, 35}, {69, 18}}, hex_rgb(0xCF2946));
-        poly({{31, 18}, {50, 35}, {19, 35}}, hex_rgb(0xF3879D));
-        poly({{31, 18}, {69, 18}, {50, 35}}, hex_rgb(0xFAB2C0));
+        poly({{31, 18}, {50, 35}, {19, 35}}, hex_rgb(0xF48B9F));
+        poly({{31, 18}, {69, 18}, {50, 35}}, hex_rgb(0xFBC0CC));
         poly({{69, 18}, {81, 35}, {50, 35}}, hex_rgb(0xEA637E));
         poly({{5, 35}, {19, 35}, {50, 77}, {50, 92}}, hex_rgb(0xD2314F));
         poly({{81, 35}, {95, 35}, {50, 92}, {50, 77}}, hex_rgb(0xDA3B59));
         poly({{19, 35}, {50, 35}, {50, 77}}, hex_rgb(0xF07B92));
         poly({{50, 35}, {81, 35}, {50, 77}}, hex_rgb(0xE15873));
 
-        // Smiling crown arcs
+        // Crisp facet highlights
+        set_color(cr, Color{1.0, 1.0, 1.0, 0.55});
+        api_.cairo_set_line_width(cr, std::max(0.7, 1.1 * s));
+        api_.cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        auto seg = [&](double x0, double y0, double x1, double y1) {
+            auto [p0x, p0y] = pt(x0, y0);
+            auto [p1x, p1y] = pt(x1, y1);
+            api_.cairo_move_to(cr, p0x, p0y);
+            api_.cairo_line_to(cr, p1x, p1y);
+        };
+        api_.cairo_new_path(cr);
+        seg(24, 10, 76, 10); seg(76, 10, 95, 35); seg(95, 35, 50, 92); seg(50, 92, 5, 35); seg(5, 35, 24, 10);
+        seg(5, 35, 95, 35); seg(50, 35, 50, 77);
+        api_.cairo_stroke(cr);
+
+        // Crown smile
         set_color(cr, hex_rgb(0x3B242E));
-        api_.cairo_set_line_width(cr, std::max(1.4, 2.8 * s));
+        api_.cairo_set_line_width(cr, std::max(1.1, 2.7 * s));
         api_.cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         auto quad = [&](double x0, double y0, double cx, double cy, double x1, double y1) {
             auto [p0x, p0y] = pt(x0, y0);
@@ -1103,71 +1184,79 @@ private:
         quad(46.9, 31.8, 50.0, 36.4, 53.1, 31.8);
     }
 
-    // ── Complete Frame Layout & Rendering ────────────────────────────────────
+    // ── Complete Minimal Ubuntu Light Frame Layout ───────────────────────────
 
     void draw_frame(cairo_t* cr) {
         buttons_.clear();
         sentence_hits_.clear();
         dropdown_item_rects_.clear();
 
-        // Background fill
+        // Warm Ubuntu Light canvas
         api_.cairo_rectangle(cr, 0, 0, width_, height_);
         set_color(cr, kBg);
         api_.cairo_fill(cr);
 
-        // 1. Top Studio Header (62px)
-        api_.cairo_rectangle(cr, 0, 0, width_, 62);
+        // 1. Unified Single Light Ubuntu HeaderBar (46px)
+        api_.cairo_rectangle(cr, 0, 0, width_, kHeaderHeight);
         set_color(cr, kBgHeader);
         api_.cairo_fill(cr);
-        api_.cairo_move_to(cr, 0, 62.5);
-        api_.cairo_line_to(cr, width_, 62.5);
+        api_.cairo_move_to(cr, 0, kHeaderHeight + 0.5);
+        api_.cairo_line_to(cr, width_, kHeaderHeight + 0.5);
         set_color(cr, kBorder);
         api_.cairo_set_line_width(cr, 1.0);
         api_.cairo_stroke(cr);
 
-        draw_lume_gem_emblem(cr, 18, 11, 40);
-        draw_text(cr, "Lume", 68, 11, "Sans Bold 15", kFg);
-        draw_text(cr, "C++20 & CUDA Neural Voice Reader  |  5-Band Studio", 68, 34, "Sans 9", kFgMuted);
-
-        // Mode Switcher Pills (Reader | Studio & EQ)
-        double pill_w = 218.0;
-        double pill_x = width_ - 18.0 - pill_w;
-        fill_card(cr, Rect{pill_x, 13, pill_w, 36}, kBgInput, kBorder, 9.0);
-        draw_button(
-            cr, "tab_reader", Rect{pill_x + 3, 16, 98, 30}, "Reader",
-            !studio_mode_ ? kAccent : kBgInput, !studio_mode_ ? kWhite : kFgMuted, true,
-            [this]() { studio_mode_ = false; preview_engine_.stop(); dropdown_open_ = DropdownKind::None; });
-        draw_button(
-            cr, "tab_studio", Rect{pill_x + 104, 16, 111, 30}, "Studio & EQ",
-            studio_mode_ ? kAccent : kBgInput, studio_mode_ ? kWhite : kFgMuted, true,
-            [this]() { studio_mode_ = true; dropdown_open_ = DropdownKind::None; });
-
-        // Header status label
-        double status_max_w = std::max(120.0, pill_x - 410.0);
-        auto [stw, sth] = measure_text(cr, status_text_, "Sans 9", static_cast<int>(status_max_w));
-        draw_text(
-            cr, status_text_, pill_x - 16.0 - std::min(static_cast<double>(stw), status_max_w),
-            23, "Sans 9", kFgMuted, static_cast<int>(status_max_w), true);
-
-        // Slim 4px ruby-to-indigo progress bar
-        api_.cairo_rectangle(cr, 0, 63, width_, 4);
-        set_color(cr, kBgHeader);
+        // Left: Calm Ubuntu Segmented Switcher (Reader | Equalizer)
+        Rect seg_track{18.0, 8.0, 178.0, 30.0};
+        rounded_rect_path(cr, seg_track, 8.0);
+        set_color(cr, kBgSegTrack);
         api_.cairo_fill(cr);
+
+        auto draw_seg = [&](const char* id, Rect sr, const char* lbl, bool active, std::function<void()> fn) {
+            if (active) {
+                fill_card(cr, sr, kBgCard, kBorderStrong, 6.5, 1.0);
+            } else if (sr.contains(mouse_x_, mouse_y_) && dropdown_open_ == DropdownKind::None) {
+                rounded_rect_path(cr, sr, 6.5);
+                set_color(cr, hex_rgb(0xE2DFD9));
+                api_.cairo_fill(cr);
+            }
+            const char* fnt = active ? "Ubuntu Sans, Sans Bold 9.5" : "Ubuntu Sans, Sans 9.5";
+            auto [tw, th] = measure_text(cr, lbl, fnt);
+            draw_text(cr, lbl, sr.x + (sr.w - tw) * 0.5, sr.y + (sr.h - th) * 0.5, fnt, active ? kFg : kFgMuted);
+            buttons_.push_back(ButtonHit{id, sr, std::move(fn)});
+        };
+
+        draw_seg("tab_reader", Rect{seg_track.x + 2.0, seg_track.y + 2.0, 84.0, 26.0}, "Reader", !studio_mode_, [this]() {
+            studio_mode_ = false;
+            preview_engine_.stop();
+            dropdown_open_ = DropdownKind::None;
+            focus_field_ = FocusField::Editor;
+            reset_caret_blink();
+        });
+        draw_seg("tab_studio", Rect{seg_track.x + 88.0, seg_track.y + 2.0, 88.0, 26.0}, "Equalizer", studio_mode_, [this]() {
+            studio_mode_ = true;
+            dropdown_open_ = DropdownKind::None;
+            focus_field_ = FocusField::None;
+        });
+
+        // Center: Standalone Faceted Ruby GEM (replaces centered "Lume" lettering)
+        draw_bare_gem(cr, width_ * 0.5 - 11.5, 11.5, 23.0);
+
+        // Right: Native Ubuntu Yaru circular window controls (minimize, maximize, close)
+        draw_window_controls(cr);
+
+        // Whisper-thin 2px playback progress line under header only when speaking
         if (progress_pct_ > 0.2) {
             double pw = std::clamp(progress_pct_ / 100.0, 0.0, 1.0) * width_;
-            cairo_pattern_t* pat = api_.cairo_pattern_create_linear(0, 63, pw, 63);
-            api_.cairo_pattern_add_color_stop_rgba(pat, 0.0, kAccent.r, kAccent.g, kAccent.b, 1.0);
-            api_.cairo_pattern_add_color_stop_rgba(pat, 1.0, kIndigo.r, kIndigo.g, kIndigo.b, 1.0);
-            api_.cairo_rectangle(cr, 0, 63, pw, 4);
-            api_.cairo_set_source(cr, pat);
+            api_.cairo_rectangle(cr, 0, kHeaderHeight, pw, 2.0);
+            set_color(cr, kAccent);
             api_.cairo_fill(cr);
-            api_.cairo_pattern_destroy(pat);
         }
 
         if (!studio_mode_) {
             draw_reader_view(cr);
         } else {
-            draw_studio_view(cr);
+            draw_equalizer_view(cr);
         }
 
         if (dropdown_open_ != DropdownKind::None) {
@@ -1179,192 +1268,240 @@ private:
         if (preset_modal_open_) {
             draw_preset_modal(cr);
         }
+
+        // Crisp 1px outer window frame border for clean CSD separation on light wallpapers
+        if (!window_maximized_) {
+            api_.cairo_rectangle(cr, 0.5, 0.5, width_ - 1.0, height_ - 1.0);
+            set_color(cr, kBorderStrong);
+            api_.cairo_set_line_width(cr, 1.0);
+            api_.cairo_stroke(cr);
+        }
+    }
+
+    void draw_window_controls(cairo_t* cr) {
+        const double cy = kHeaderHeight * 0.5;
+        double cx = width_ - 26.0;
+
+        auto circle_btn = [&](const char* id, double center_x, bool is_close, auto draw_glyph, std::function<void()> fn) {
+            Rect r{center_x - 13.0, cy - 13.0, 26.0, 26.0};
+            bool hov = dropdown_open_ == DropdownKind::None && !library_modal_open_ &&
+                       !preset_modal_open_ && r.contains(mouse_x_, mouse_y_);
+            api_.cairo_new_path(cr);
+            api_.cairo_arc(cr, center_x, cy, 12.0, 0, 6.2831853);
+            set_color(cr, hov ? (is_close ? kAccent : kBgHover) : kBgControl);
+            api_.cairo_fill(cr);
+
+            set_color(cr, (hov && is_close) ? kWhite : kFg);
+            api_.cairo_set_line_width(cr, 1.5);
+            api_.cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            draw_glyph(center_x, cy);
+            buttons_.push_back(ButtonHit{id, r, std::move(fn)});
+        };
+
+        // Close (x)
+        circle_btn("win_close", cx, true, [&](double x, double y) {
+            api_.cairo_new_path(cr);
+            api_.cairo_move_to(cr, x - 3.6, y - 3.6);
+            api_.cairo_line_to(cr, x + 3.6, y + 3.6);
+            api_.cairo_move_to(cr, x + 3.6, y - 3.6);
+            api_.cairo_line_to(cr, x - 3.6, y + 3.6);
+            api_.cairo_stroke(cr);
+        }, [this]() { close_requested_ = true; });
+
+        // Maximize ([])
+        cx -= 34.0;
+        circle_btn("win_max", cx, false, [&](double x, double y) {
+            api_.cairo_new_path(cr);
+            api_.cairo_rectangle(cr, x - 3.8, y - 3.8, 7.6, 7.6);
+            api_.cairo_stroke(cr);
+        }, [this]() { toggle_window_maximize(); });
+
+        // Minimize (-)
+        cx -= 34.0;
+        circle_btn("win_min", cx, false, [&](double x, double y) {
+            api_.cairo_new_path(cr);
+            api_.cairo_move_to(cr, x - 4.0, y + 0.5);
+            api_.cairo_line_to(cr, x + 4.0, y + 0.5);
+            api_.cairo_stroke(cr);
+        }, [this]() {
+            if (display_ && window_) XIconifyWindow(display_, window_, screen_);
+        });
     }
 
     void draw_reader_view(cairo_t* cr) {
-        const double pad_x = 18.0;
-        double y = 78.0;
+        const double pad_x = 22.0;
+        double y = kHeaderHeight + 14.0;
 
-        // Transport Bar (responsive widths, zero clipping down to 860px)
-        bool active_play = engine_.is_playing() && !engine_.is_paused();
+        // Minimal Single Toolbar Row
+        bool playing = engine_.is_playing();
+        bool active_play = playing && !engine_.is_paused();
         std::string play_lbl = active_play ? "Pause" : (engine_.is_paused() ? "Resume" : "Play");
-        draw_button(
-            cr, "btn_play", Rect{pad_x, y, 88, 36}, play_lbl,
-            active_play ? kBgHover : kAccent, kWhite, true,
-            [this]() { toggle_play_pause(); });
 
-        draw_button(
-            cr, "btn_stop", Rect{pad_x + 94, y, 66, 36}, "Stop",
-            kBgInput, kFg, false, [this]() { stop_playback(); });
+        double lx = pad_x;
+        draw_button(cr, "btn_play", Rect{lx, y, 84.0, 34.0}, play_lbl, true, [this]() { toggle_play_pause(); });
+        lx += 92.0;
 
-        draw_button(
-            cr, "btn_prev_sent", Rect{pad_x + 166, y, 34, 36}, "<<",
-            kBgInput, kFgMuted, false, [this]() { skip_sentence(-1); });
-        draw_button(
-            cr, "btn_next_sent", Rect{pad_x + 204, y, 34, 36}, ">>",
-            kBgInput, kFgMuted, false, [this]() { skip_sentence(1); });
+        if (playing) {
+            draw_button(cr, "btn_stop", Rect{lx, y, 60.0, 34.0}, "Stop", false, [this]() { stop_playback(); });
+            lx += 66.0;
+            draw_button(cr, "btn_prev_sent", Rect{lx, y, 32.0, 34.0}, "<", false, [this]() { skip_sentence(-1); });
+            lx += 36.0;
+            draw_button(cr, "btn_next_sent", Rect{lx, y, 32.0, 34.0}, ">", false, [this]() { skip_sentence(1); });
+            lx += 40.0;
+        }
 
-        // Right-hand buttons (Open Book, Paste, Clear)
+        // Right-aligned quiet document actions (Open, Paste, and Clear only when non-empty)
         double rx = width_ - pad_x;
-        rx -= 62;
-        draw_button(cr, "btn_clear", Rect{rx, y, 62, 36}, "Clear", kBgInput, kFgMuted, false, [this]() {
-            stop_playback();
-            chapters_.clear();
-            book_path_.clear();
-            editor_text_.clear();
-            has_user_text_ = false;
-            reader_chunks_.clear();
-            reader_scroll_y_ = 0.0;
-        });
-        rx -= 68;
-        draw_button(cr, "btn_paste", Rect{rx, y, 62, 36}, "Paste", kBgInput, kFg, false, [this]() {
+        if (has_user_text_ || !chapters_.empty()) {
+            rx -= 58.0;
+            draw_button(cr, "btn_clear", Rect{rx, y, 58.0, 34.0}, "Clear", false, [this]() {
+                stop_playback();
+                chapters_.clear();
+                book_path_.clear();
+                editor_text_.clear();
+                editor_cursor_ = 0;
+                editor_select_all_ = false;
+                has_user_text_ = false;
+                reader_chunks_.clear();
+                reader_scroll_y_ = 0.0;
+                focus_field_ = FocusField::Editor;
+                reset_caret_blink();
+            });
+            rx -= 8.0;
+        }
+        rx -= 62.0;
+        draw_button(cr, "btn_paste", Rect{rx, y, 62.0, 34.0}, "Paste", false, [this]() {
             std::string clip = read_system_clipboard();
             if (!clip.empty()) {
                 stop_playback();
                 set_editor_text(std::move(clip));
-                status_text_ = "Pasted clipboard text";
-            } else {
-                status_text_ = "Clipboard is empty";
+                focus_field_ = FocusField::Editor;
             }
         });
-        rx -= 102;
-        draw_button(cr, "btn_open_book", Rect{rx, y, 94, 36}, "Open Book", kBgInput, kFg, true, [this]() {
+        rx -= 74.0;
+        draw_button(cr, "btn_open_book", Rect{rx, y, 66.0, 34.0}, "Open", false, [this]() {
             open_library_modal();
         });
 
-        // Middle Voice, Speed, and FX selectors dynamically sized to available gap
-        double mid_x = pad_x + 248.0;
-        double avail_mid = std::max(240.0, (rx - 10.0) - mid_x);
-        double speed_w = 72.0;
-        double fx_w = std::clamp(avail_mid * 0.34, 110.0, 175.0);
-        double voice_w = std::max(110.0, avail_mid - speed_w - fx_w - 16.0);
+        // Clean Voice + Speed pills in middle space
+        double avail_mid = std::max(180.0, (rx - 14.0) - lx);
+        double speed_w = 68.0;
+        double voice_w = std::clamp(avail_mid - speed_w - 8.0, 140.0, 240.0);
 
-        Rect voice_r{mid_x, y, voice_w, 36};
-        draw_button(
-            cr, "dd_voice", voice_r, current_voice_opt().label + "  v",
-            kBgInput, kFg, false, [this, voice_r]() { open_voice_dropdown(voice_r); });
+        Rect voice_r{lx, y, voice_w, 34.0};
+        draw_button(cr, "dd_voice", voice_r, current_voice_opt().label, false, [this, voice_r]() {
+            open_voice_dropdown(voice_r);
+        }, true);
 
-        Rect speed_r{mid_x + voice_w + 8, y, speed_w, 36};
-        draw_button(
-            cr, "dd_speed", speed_r, reader_speed_label_ + " v",
-            kBgInput, kFg, false, [this, speed_r]() { open_speed_dropdown(speed_r); });
-
-        auto presets = store_.list_effect_presets();
-        std::string fx_lbl = presets.count(active_tuning_.effect)
-            ? presets[active_tuning_.effect].label
-            : active_tuning_.effect;
-        Rect fx_r{mid_x + voice_w + 8 + speed_w + 8, y, fx_w, 36};
-        draw_button(
-            cr, "dd_fx", fx_r, fx_lbl + "  v",
-            kBgInput, kFg, false, [this, fx_r]() { open_fx_dropdown(fx_r); });
+        Rect speed_r{lx + voice_w + 8.0, y, speed_w, 34.0};
+        draw_button(cr, "dd_speed", speed_r, reader_speed_label_, false, [this, speed_r]() {
+            open_speed_dropdown(speed_r);
+        }, true);
 
         y += 46.0;
 
-        // Optional Contextual Book Chapter Bar
-        if (!chapters_.empty()) {
-            Rect bb{pad_x, y, width_ - 2 * pad_x, 38};
-            fill_card(cr, bb, kBgCard, kBorder, 8.0);
-            std::string btitle = std::filesystem::path(book_path_).stem().string() +
-                                 "  (" + std::to_string(chapters_.size()) + " chapters)";
-            draw_text(cr, btitle, bb.x + 12, bb.y + 10, "Sans Bold 10", kIndigo, static_cast<int>(bb.w * 0.44), true);
+        // Contextual Chapter Bar (only visible when a multi-chapter book is open)
+        if (chapters_.size() > 1) {
+            Rect bb{pad_x, y, width_ - 2 * pad_x, 34.0};
+            std::string btitle = std::filesystem::path(book_path_).stem().string();
+            draw_text(cr, btitle, bb.x + 4, bb.y + 8, "Ubuntu Sans, Sans Bold 9.5", kFgMuted, static_cast<int>(bb.w * 0.45), true);
 
-            double nav_r = bb.x + bb.w - 10;
-            draw_button(cr, "ch_next", Rect{nav_r - 32, bb.y + 4, 32, 30}, ">", kBgInput, kFg, false, [this]() {
+            double nav_r = bb.x + bb.w;
+            draw_button(cr, "ch_next", Rect{nav_r - 30, bb.y + 2, 30, 30}, ">", false, [this]() {
                 if (chapter_idx_ + 1 < static_cast<int>(chapters_.size())) select_chapter(chapter_idx_ + 1);
             });
-            Rect ch_dd{nav_r - 32 - 6 - 240, bb.y + 4, 240, 30};
+            Rect ch_dd{nav_r - 36 - 220, bb.y + 2, 220, 30};
             std::string ch_lbl = std::to_string(chapter_idx_ + 1) + ". " +
-                                 chapters_[static_cast<size_t>(chapter_idx_)].title + "  v";
-            draw_button(cr, "dd_chapter", ch_dd, ch_lbl, kBgInput, kFg, false, [this, ch_dd]() {
+                                 chapters_[static_cast<size_t>(chapter_idx_)].title;
+            draw_button(cr, "dd_chapter", ch_dd, ch_lbl, false, [this, ch_dd]() {
                 open_chapter_dropdown(ch_dd);
-            });
-            draw_button(cr, "ch_prev", Rect{ch_dd.x - 38, bb.y + 4, 32, 30}, "<", kBgInput, kFg, false, [this]() {
+            }, true);
+            draw_button(cr, "ch_prev", Rect{ch_dd.x - 36, bb.y + 2, 30, 30}, "<", false, [this]() {
                 if (chapter_idx_ > 0) select_chapter(chapter_idx_ - 1);
             });
-            y += 46.0;
+            y += 42.0;
         }
 
-        // Editorial Reader Card
-        reader_card_rect_ = Rect{pad_x, y, width_ - 2 * pad_x, std::max(180.0, height_ - y - 16.0)};
-        fill_card(cr, reader_card_rect_, kBgCard, kBorder, 11.0);
+        // Main Paper Text Box with Explicit Focus Ring, Outer Halo, & Blinking Caret
+        reader_card_rect_ = Rect{pad_x, y, width_ - 2 * pad_x, std::max(180.0, height_ - y - 20.0)};
+        bool editor_focused = !playing && !library_modal_open_ && !preset_modal_open_ &&
+                              dropdown_open_ == DropdownKind::None && (focus_field_ == FocusField::Editor);
+        draw_focus_card(cr, reader_card_rect_, editor_focused, 12.0);
 
-        // Right-edge Chapter Bookmark Strip (20px)
+        // Slim right-edge bookmark ticks for multi-chapter books
         bookmark_strip_rect_ = Rect{
-            reader_card_rect_.x + reader_card_rect_.w - 22.0,
-            reader_card_rect_.y + 6.0,
-            18.0,
-            reader_card_rect_.h - 12.0,
+            reader_card_rect_.x + reader_card_rect_.w - 18.0,
+            reader_card_rect_.y + 10.0,
+            12.0,
+            reader_card_rect_.h - 20.0,
         };
         if (chapters_.size() > 1) {
             double slot_h = bookmark_strip_rect_.h / static_cast<double>(chapters_.size());
-            double tab_h = std::clamp(slot_h - 2.0, 4.0, 24.0);
+            double tab_h = std::clamp(slot_h - 2.0, 4.0, 20.0);
             for (size_t i = 0; i < chapters_.size(); ++i) {
                 double ty = bookmark_strip_rect_.y + i * slot_h + (slot_h - tab_h) * 0.5;
                 bool is_cur = (static_cast<int>(i) == chapter_idx_);
-                Rect tab{
-                    bookmark_strip_rect_.x + (is_cur ? 1.0 : 5.0),
-                    ty,
-                    is_cur ? 15.0 : 11.0,
-                    tab_h,
-                };
-                rounded_rect_path(cr, tab, 3.0);
-                set_color(cr, is_cur ? kAccent : kBgHover);
+                Rect tab{bookmark_strip_rect_.x + (is_cur ? 1.0 : 4.0), ty, is_cur ? 8.0 : 5.0, tab_h};
+                rounded_rect_path(cr, tab, 2.5);
+                set_color(cr, is_cur ? kAccent : kBorderStrong);
                 api_.cairo_fill(cr);
             }
         }
 
-        // Clipped prose viewport
-        Rect vp{
-            reader_card_rect_.x + 20.0,
-            reader_card_rect_.y + 16.0,
-            reader_card_rect_.w - 50.0,
-            reader_card_rect_.h - 32.0,
+        // Prose Viewport
+        reader_vp_rect_ = Rect{
+            reader_card_rect_.x + 26.0,
+            reader_card_rect_.y + 22.0,
+            reader_card_rect_.w - 52.0,
+            reader_card_rect_.h - 44.0,
         };
+        const Rect& vp = reader_vp_rect_;
+
         api_.cairo_save(cr);
-        api_.cairo_rectangle(cr, vp.x, vp.y, vp.w, vp.h);
+        api_.cairo_rectangle(cr, vp.x - 2.0, vp.y - 2.0, vp.w + 4.0, vp.h + 4.0);
         api_.cairo_clip(cr);
 
-        if (!has_user_text_ || editor_text_.empty()) {
-            draw_text(cr, kPlaceholderText, vp.x, vp.y + 4, "Sans 12", kFgMuted, static_cast<int>(vp.w), false, 6);
-            reader_content_h_ = vp.h;
-        } else if (engine_.is_playing() || active_speak_chunk_.has_value()) {
-            // Render interactive clickable sentence spans with live highlight & auto-scroll!
+        if (playing || active_speak_chunk_.has_value()) {
+            // Interactive clickable sentence spans during playback
             if (reader_chunks_.empty()) rebuild_reader_chunks();
             double cy = vp.y - reader_scroll_y_;
             double active_y_top = -1.0, active_y_bot = -1.0;
 
             for (size_t i = 0; i < reader_chunks_.size(); ++i) {
-                int tw = 0, th = 0;
-                std::tie(tw, th) = measure_text(
-                    cr, reader_chunks_[i].text, "Sans 12", static_cast<int>(vp.w - 16), 5);
+                auto [tw, th] = measure_text(
+                    cr, reader_chunks_[i].text, kEditorFont, static_cast<int>(vp.w - 18), 6);
                 double block_h = th + 12.0;
-                Rect srect{vp.x, cy, vp.w - 4, block_h};
+                Rect srect{vp.x, cy, vp.w - 4.0, block_h};
                 bool is_act = active_speak_chunk_.has_value() && (*active_speak_chunk_ == i);
                 if (is_act) {
                     active_y_top = cy + reader_scroll_y_ - vp.y;
                     active_y_bot = active_y_top + block_h;
                 }
 
-                if (cy + block_h >= vp.y - 20.0 && cy <= vp.y + vp.h + 20.0) {
+                if (cy + block_h >= vp.y - 24.0 && cy <= vp.y + vp.h + 24.0) {
                     bool hov = dropdown_open_ == DropdownKind::None && !library_modal_open_ &&
                                vp.contains(mouse_x_, mouse_y_) && srect.contains(mouse_x_, mouse_y_);
                     if (is_act) {
-                        fill_card(cr, srect, kSpeakHl, kAccent, 7.0);
+                        rounded_rect_path(cr, srect, 7.0);
+                        set_color(cr, kSpeakHl);
+                        api_.cairo_fill(cr);
+                        rounded_rect_path(cr, Rect{srect.x, srect.y + 3.0, 3.0, srect.h - 6.0}, 1.5);
+                        set_color(cr, kAccent);
+                        api_.cairo_fill(cr);
                     } else if (hov) {
                         rounded_rect_path(cr, srect, 7.0);
-                        set_color(cr, hex_rgb(0x202642));
+                        set_color(cr, kBgPlot);
                         api_.cairo_fill(cr);
                     }
                     draw_text(
-                        cr, reader_chunks_[i].text, srect.x + 8, srect.y + 6,
-                        "Sans 12", is_act ? kWhite : kFg, static_cast<int>(vp.w - 20), false, 5);
+                        cr, reader_chunks_[i].text, srect.x + 10.0, srect.y + 6.0,
+                        kEditorFont, kFg, static_cast<int>(vp.w - 22), false, 6);
                     sentence_hits_.push_back(SentenceHit{i, srect});
                 }
                 cy += block_h + 4.0;
             }
             reader_content_h_ = (cy + reader_scroll_y_) - vp.y;
 
-            // Keep active sentence smoothly inside viewport
             if (active_y_top >= 0.0) {
                 if (active_y_bot > reader_scroll_y_ + vp.h - 24.0) {
                     reader_scroll_y_ = std::max(0.0, active_y_bot - vp.h * 0.65);
@@ -1373,294 +1510,233 @@ private:
                 }
             }
         } else {
-            auto [tw, th] = draw_text(
-                cr, editor_text_, vp.x, vp.y - reader_scroll_y_,
-                "Sans 12", kFg, static_cast<int>(vp.w - 8), false, 6);
-            reader_content_h_ = static_cast<double>(th) + 24.0;
+            // Editable Text Area with Pango Layout Cursor & Blinking Caret
+            PangoLayout* layout = api_.pango_cairo_create_layout(cr);
+            PangoFontDescription* desc = api_.pango_font_description_from_string(kEditorFont);
+            api_.pango_layout_set_font_description(layout, desc);
+            api_.pango_layout_set_width(layout, static_cast<int>(vp.w - 8.0) * PANGO_SCALE);
+            api_.pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+            api_.pango_layout_set_spacing(layout, 6 * PANGO_SCALE);
+
+            bool empty = (!has_user_text_ || editor_text_.empty());
+            if (empty) {
+                api_.pango_layout_set_text(layout, kPlaceholderText, static_cast<int>(std::strlen(kPlaceholderText)));
+            } else {
+                api_.pango_layout_set_text(layout, editor_text_.data(), static_cast<int>(editor_text_.size()));
+            }
+
+            int pw = 0, ph = 0;
+            api_.pango_layout_get_pixel_size(layout, &pw, &ph);
+            reader_content_h_ = static_cast<double>(ph) + 24.0;
+
+            if (!empty && editor_select_all_ && editor_focused) {
+                rounded_rect_path(cr, Rect{vp.x - 2.0, vp.y - reader_scroll_y_ - 2.0, std::min(vp.w, pw + 8.0), ph + 4.0}, 4.0);
+                set_color(cr, kSelectionBg);
+                api_.cairo_fill(cr);
+            }
+
+            set_color(cr, empty ? kFgPlaceholder : kFg);
+            api_.cairo_move_to(cr, vp.x, vp.y - reader_scroll_y_);
+            api_.pango_cairo_show_layout(cr, layout);
+
+            // Draw blinking text cursor (caret) when focused
+            if (editor_focused && is_caret_visible_now()) {
+                double cx_px = vp.x;
+                double cy_px = vp.y - reader_scroll_y_;
+                double ch_px = 21.0;
+                if (!empty) {
+                    size_t clamped = utf8_clamp_pos(editor_text_, editor_cursor_);
+                    PangoRectangle cpos{};
+                    api_.pango_layout_index_to_pos(layout, static_cast<int>(clamped), &cpos);
+                    cx_px = vp.x + static_cast<double>(cpos.x) / PANGO_SCALE;
+                    cy_px = (vp.y - reader_scroll_y_) + static_cast<double>(cpos.y) / PANGO_SCALE;
+                    ch_px = std::max(18.0, static_cast<double>(cpos.height) / PANGO_SCALE);
+                }
+                rounded_rect_path(cr, Rect{cx_px, cy_px + 1.0, 2.0, ch_px - 2.0}, 1.0);
+                set_color(cr, kAccent);
+                api_.cairo_fill(cr);
+            }
+
+            api_.pango_font_description_free(desc);
+            api_.g_object_unref(layout);
         }
         api_.cairo_restore(cr);
 
-        // Subtle scrollbar thumb
+        // Minimal Scrollbar Thumb
         if (reader_content_h_ > vp.h + 4.0) {
-            double track_x = reader_card_rect_.x + reader_card_rect_.w - 30.0;
+            double track_x = reader_card_rect_.x + reader_card_rect_.w - 11.0;
             double frac_h = std::clamp(vp.h / reader_content_h_, 0.08, 1.0);
             double thumb_h = vp.h * frac_h;
             double max_scroll = std::max(1.0, reader_content_h_ - vp.h);
             double thumb_y = vp.y + std::clamp(reader_scroll_y_ / max_scroll, 0.0, 1.0) * (vp.h - thumb_h);
-            rounded_rect_path(cr, Rect{track_x, thumb_y, 6.0, thumb_h}, 3.0);
-            set_color(cr, kBgHover);
+            rounded_rect_path(cr, Rect{track_x, thumb_y, 4.5, thumb_h}, 2.25);
+            set_color(cr, kBorderStrong);
             api_.cairo_fill(cr);
         }
     }
 
-    void draw_studio_view(cairo_t* cr) {
-        const double pad_x = 18.0;
-        const double full_w = width_ - 2 * pad_x;
-        double y = 76.0;
+    int editor_byte_index_at(cairo_t* cr, double mx, double my) {
+        if (!has_user_text_ || editor_text_.empty()) return 0;
+        PangoLayout* layout = api_.pango_cairo_create_layout(cr);
+        PangoFontDescription* desc = api_.pango_font_description_from_string(kEditorFont);
+        api_.pango_layout_set_font_description(layout, desc);
+        api_.pango_layout_set_width(layout, static_cast<int>(reader_vp_rect_.w - 8.0) * PANGO_SCALE);
+        api_.pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+        api_.pango_layout_set_spacing(layout, 6 * PANGO_SCALE);
+        api_.pango_layout_set_text(layout, editor_text_.data(), static_cast<int>(editor_text_.size()));
 
-        // 1. Voice Browser & Real-Time DSP Master Card
-        Rect c1{pad_x, y, full_w, 68};
-        fill_card(cr, c1, kBgCard, kBorder, 10.0);
-
-        draw_text(cr, "Voice", c1.x + 14, c1.y + 13, "Sans Bold 10", kFgMuted);
-        Rect v_dd{c1.x + 62, c1.y + 8, 250, 32};
-        draw_button(cr, "st_voice_dd", v_dd, current_voice_opt().label + "  v", kBgInput, kFg, false, [this, v_dd]() {
-            open_voice_dropdown(v_dd);
-        });
-
-        draw_button(cr, "st_set_def", Rect{v_dd.x + v_dd.w + 8, c1.y + 8, 92, 32}, "Set Default", kBgInput, kFg, false, [this]() {
-            auto p = store_.save_default_voice(current_voice_opt().voice_id);
-            rebuild_voice_options(true);
-            studio_status_text_ = "Saved personal default (" + p.filename().string() + ")";
-        });
-
-        double sx = v_dd.x + v_dd.w + 112;
-        draw_text(cr, "Filter:", sx, c1.y + 15, "Sans 9", kFgMuted);
-        studio_search_rect_ = Rect{sx + 44, c1.y + 8, 136, 32};
-        fill_card(
-            cr, studio_search_rect_, kBgInput,
-            focus_field_ == FocusField::StudioSearch ? kAccent : kBorder, 7.0);
-        draw_text(
-            cr, studio_search_query_.empty() ? "Search voices..." : studio_search_query_,
-            studio_search_rect_.x + 8, studio_search_rect_.y + 8, "Sans 9",
-            studio_search_query_.empty() ? kFgMuted : kFg, 120, true);
-
-        double fem_x = studio_search_rect_.x + studio_search_rect_.w + 10;
-        draw_button(
-            cr, "st_fem_only", Rect{fem_x, c1.y + 8, 98, 32},
-            female_only_ ? "[x] Female" : "[ ] Female",
-            female_only_ ? kBgHover : kBgInput, kFg, false,
-            [this]() { female_only_ = !female_only_; apply_voice_filter(current_voice_opt().label); });
-
-        draw_button(
-            cr, "st_fx_enable", Rect{c1.x + c1.w - 154, c1.y + 8, 140, 32},
-            fx_enabled_ ? "EQ & FX: LIVE" : "EQ & FX: OFF",
-            fx_enabled_ ? kEmerald : kBgInput, kWhite, true,
-            [this]() {
-                fx_enabled_ = !fx_enabled_;
-                sync_dsp_from_tuning();
-                studio_status_text_ = fx_enabled_ ? "Real-time 5-band EQ & FX enabled" : "Bypassed EQ & FX (live)";
-            });
-
-        std::string tagline = active_tuning_.tagline.empty()
-            ? ("Voice ID: " + current_voice_opt().voice_id)
-            : active_tuning_.tagline;
-        std::string sub_info = tagline + "   |   Compute: " + backend_info_.active_backend;
-        draw_text(cr, sub_info, c1.x + 14, c1.y + 45, "Sans 8.5", kFgMuted, static_cast<int>(c1.w - 28), true);
-
-        y += 76.0;
-
-        // 2. 5-Band Parametric Equalizer + Live 64-Bin Real-Time Spectrum Analyzer Card
-        double bot_bar_h = 46.0;
-        double pros_h = 152.0;
-        double eq_card_h = std::max(245.0, height_ - y - pros_h - bot_bar_h - 24.0);
-        Rect c2{pad_x, y, full_w, eq_card_h};
-        fill_card(cr, c2, kBgCard, kBorder, 10.0);
-
-        draw_text(
-            cr, "5-Band Parametric Equalizer & Live 64-Bin Spectrum (drag curve nodes or faders in real time)",
-            c2.x + 14, c2.y + 10, "Sans Bold 10", kFg);
-        draw_button(cr, "st_flat", Rect{c2.x + c2.w - 98, c2.y + 7, 84, 26}, "Flat 0 dB", kBgInput, kFgMuted, false, [this]() {
-            active_tuning_.eq = {0, 0, 0, 0, 0};
-            active_tuning_.effect = "flat";
-            sync_dsp_from_tuning();
-            studio_status_text_ = "Reset to flat 0 dB";
-        });
-
-        double sliders_zone_h = 98.0;
-        eq_canvas_rect_ = Rect{c2.x + 14, c2.y + 38, c2.w - 28, std::max(105.0, c2.h - 48.0 - sliders_zone_h)};
-        draw_eq_curve_and_spectrum(cr, eq_canvas_rect_);
-
-        // 5 vertical faders underneath curve
-        const auto& bands = lume::canonical_eq_bands();
-        double col_w = (c2.w - 28.0) / static_cast<double>(lume::kNumEqBands);
-        double fy = eq_canvas_rect_.y + eq_canvas_rect_.h + 6.0;
-        for (size_t i = 0; i < lume::kNumEqBands; ++i) {
-            double cx = c2.x + 14.0 + i * col_w + col_w * 0.5;
-            auto [lw, lh] = measure_text(cr, bands[i].label, "Sans Bold 8.5");
-            draw_text(cr, bands[i].label, cx - lw * 0.5, fy, "Sans Bold 8.5", kFg);
-
-            Rect track{cx - 5.0, fy + 18.0, 10.0, 52.0};
-            eq_slider_rects_[i] = Rect{cx - 24.0, fy + 14.0, 48.0, 60.0};
-            rounded_rect_path(cr, track, 5.0);
-            set_color(cr, kBgPlot);
-            api_.cairo_fill_preserve(cr);
-            set_color(cr, kBorder);
-            api_.cairo_set_line_width(cr, 1.0);
-            api_.cairo_stroke(cr);
-
-            double gain = active_tuning_.eq[i];
-            double frac = (12.0 - gain) / 24.0;
-            double ky = track.y + frac * track.h;
-            double zero_y = track.y + 0.5 * track.h;
-
-            // Active fill from 0 dB center to knob
-            Rect fill_r{track.x + 2.0, std::min(ky, zero_y), track.w - 4.0, std::max(2.0, std::fabs(ky - zero_y))};
-            rounded_rect_path(cr, fill_r, 2.0);
-            set_color(cr, kAccent);
-            api_.cairo_fill(cr);
-
-            api_.cairo_new_path(cr);
-            api_.cairo_arc(cr, cx, ky, 6.0, 0, 6.2831853);
-            set_color(cr, kAccent);
-            api_.cairo_fill_preserve(cr);
-            set_color(cr, kWhite);
-            api_.cairo_set_line_width(cr, 1.5);
-            api_.cairo_stroke(cr);
-
-            char db_buf[32];
-            std::snprintf(db_buf, sizeof(db_buf), "%+.1f dB", gain);
-            auto [vw, vh] = measure_text(cr, db_buf, "Monospace 8.5");
-            draw_text(cr, db_buf, cx - vw * 0.5, track.y + track.h + 4.0, "Monospace 8.5", kAccent);
+        int rel_x = static_cast<int>(std::max(0.0, mx - reader_vp_rect_.x) * PANGO_SCALE);
+        int rel_y = static_cast<int>(std::max(0.0, my - (reader_vp_rect_.y - reader_scroll_y_)) * PANGO_SCALE);
+        int idx = 0, trailing = 0;
+        api_.pango_layout_xy_to_index(layout, rel_x, rel_y, &idx, &trailing);
+        size_t pos = utf8_clamp_pos(editor_text_, static_cast<size_t>(std::max(0, idx)));
+        for (int t = 0; t < trailing; ++t) {
+            pos = utf8_next_pos(editor_text_, pos);
         }
 
-        y += eq_card_h + 8.0;
+        api_.pango_font_description_free(desc);
+        api_.g_object_unref(layout);
+        return static_cast<int>(pos);
+    }
 
-        // 3. Two-Column Prosody & Studio FX Row
-        double half_w = (full_w - 10.0) * 0.5;
-        Rect pros_card{pad_x, y, half_w, pros_h};
-        Rect fx_card{pad_x + half_w + 10.0, y, half_w, pros_h};
-        fill_card(cr, pros_card, kBgCard, kBorder, 10.0);
-        fill_card(cr, fx_card, kBgCard, kBorder, 10.0);
+    // ── Minimal Light Ubuntu Equalizer View ──────────────────────────────────
 
-        draw_text(cr, "Prosody", pros_card.x + 14, pros_card.y + 10, "Sans Bold 10", kFg);
-        pitch_slider_rect_ = draw_hslider(cr, pros_card.x + 14, pros_card.y + 38, pros_card.w - 28, "Pitch", active_tuning_.pitch_hz, -30, 30, "Hz");
-        pace_slider_rect_  = draw_hslider(cr, pros_card.x + 14, pros_card.y + 74, pros_card.w - 28, "Pace", active_tuning_.rate_pct, -30, 40, "%");
-        vol_slider_rect_   = draw_hslider(cr, pros_card.x + 14, pros_card.y + 110, pros_card.w - 28, "Volume", active_tuning_.volume_pct, -25, 25, "%");
+    void draw_equalizer_view(cairo_t* cr) {
+        const double pad_x = 22.0;
+        const double full_w = width_ - 2 * pad_x;
+        double y = kHeaderHeight + 14.0;
 
-        draw_text(cr, "Curves & Studio FX", fx_card.x + 14, fx_card.y + 10, "Sans Bold 10", kFg);
-        draw_button(
-            cr, "st_surprise", Rect{fx_card.x + fx_card.w - 114, fx_card.y + 7, 100, 26},
-            "Surprise Me", kPurple, hex_rgb(0x111322), true, [this]() { roll_surprise_me(); });
+        // 1. Single Quiet Control Row (Voice, Curve, Space, Reset, Toggle Switch)
+        Rect v_dd{pad_x, y, 220.0, 34.0};
+        draw_button(cr, "st_voice_dd", v_dd, current_voice_opt().label, false, [this, v_dd]() {
+            open_voice_dropdown(v_dd);
+        }, true);
 
-        draw_text(cr, "EQ Curve", fx_card.x + 14, fx_card.y + 44, "Sans 9", kFgMuted);
-        std::string matched_curve = "Custom";
+        std::string matched_curve = "Custom Curve";
         for (const auto& [k, c] : store_.list_eq_curves()) {
             if (c.eq == active_tuning_.eq) { matched_curve = c.label; break; }
         }
-        Rect curve_dd{fx_card.x + 92, fx_card.y + 38, fx_card.w - 106, 30};
-        draw_button(cr, "st_curve_dd", curve_dd, matched_curve + "  v", kBgInput, kFg, false, [this, curve_dd]() {
+        Rect curve_dd{v_dd.x + v_dd.w + 8.0, y, 168.0, 34.0};
+        draw_button(cr, "st_curve_dd", curve_dd, matched_curve, false, [this, curve_dd]() {
             open_eq_curve_dropdown(curve_dd);
-        });
+        }, true);
 
-        draw_text(cr, "Effect", fx_card.x + 14, fx_card.y + 80, "Sans 9", kFgMuted);
         auto fx_presets = store_.list_effect_presets();
         std::string fx_lbl = fx_presets.count(active_tuning_.effect)
             ? fx_presets[active_tuning_.effect].label
             : active_tuning_.effect;
-        std::string fx_desc = fx_presets.count(active_tuning_.effect)
-            ? fx_presets[active_tuning_.effect].description
-            : "";
-        Rect sfx_dd{fx_card.x + 92, fx_card.y + 74, fx_card.w - 106, 30};
-        draw_button(cr, "st_fx_dd", sfx_dd, fx_lbl + "  v", kBgInput, kFg, false, [this, sfx_dd]() {
+        Rect sfx_dd{curve_dd.x + curve_dd.w + 8.0, y, 190.0, 34.0};
+        draw_button(cr, "st_fx_dd", sfx_dd, fx_lbl, false, [this, sfx_dd]() {
             open_fx_dropdown(sfx_dd);
-        });
-        draw_text(cr, fx_desc, fx_card.x + 14, fx_card.y + 114, "Sans 8.5", kFgMuted, static_cast<int>(fx_card.w - 28), false, 2);
+        }, true);
 
-        y += pros_h + 8.0;
+        // Right-aligned Ubuntu pill toggle switch + Reset
+        Rect sw_r{width_ - pad_x - 46.0, y + 5.0, 46.0, 24.0};
+        rounded_rect_path(cr, sw_r, 12.0);
+        set_color(cr, fx_enabled_ ? kAccent : kBorderStrong);
+        api_.cairo_fill(cr);
+        double knob_x = fx_enabled_ ? (sw_r.x + sw_r.w - 12.0) : (sw_r.x + 12.0);
+        api_.cairo_new_path(cr);
+        api_.cairo_arc(cr, knob_x, sw_r.y + 12.0, 9.0, 0, 6.2831853);
+        set_color(cr, kWhite);
+        api_.cairo_fill(cr);
+        buttons_.push_back(ButtonHit{"st_fx_enable", Rect{sw_r.x - 4, y, 54, 34}, [this]() {
+            fx_enabled_ = !fx_enabled_;
+            sync_dsp_from_tuning();
+        }});
 
-        // 4. Bottom Audition & Profile Persistence Bar
-        double bx = pad_x;
-        auto add_bot = [&](const char* id, const char* lbl, double w, Color bg, bool bold, std::function<void()> fn) {
-            draw_button(cr, id, Rect{bx, y, w, 34}, lbl, bg, bold ? kWhite : kFg, bold, std::move(fn));
-            bx += w + 6.0;
-        };
-        add_bot("aud_tuned", "Preview Tuned", 118, kAccent, true, [this]() { preview_tuned(); });
-        add_bot("aud_raw", "Compare Raw", 104, kBgInput, false, [this]() { compare_raw(); });
-        add_bot("aud_sing", "Sing Theme", 98, hex_rgb(0x9f1d45), true, [this]() { sing_theme(); });
-        add_bot("aud_stop", "Stop", 58, kBgInput, false, [this]() { preview_engine_.stop(); studio_status_text_ = "Ready"; });
-        add_bot("st_save_v", "Save Voice", 92, kEmerald, true, [this]() {
-            auto p = store_.save_voice_override(current_voice_opt().voice_id, active_tuning_);
-            rebuild_voice_options(true);
-            studio_status_text_ = "Saved voice override (" + p.filename().string() + ")";
-        });
-        add_bot("st_save_p", "Save Preset", 96, kBgInput, false, [this]() {
-            preset_name_input_.clear();
-            preset_modal_open_ = true;
-            focus_field_ = FocusField::PresetName;
-        });
-        add_bot("st_reset", "Reset", 62, kBgInput, false, [this]() {
+        draw_button(cr, "st_flat", Rect{sw_r.x - 78.0, y, 66.0, 34.0}, "Reset", false, [this]() {
             const auto& vid = current_voice_opt().voice_id;
             store_.reset_voice_override(vid);
             active_tuning_ = store_.get_repo_voice_default(vid);
             fx_enabled_ = true;
             sync_dsp_from_tuning();
-            studio_status_text_ = "Restored calibrated defaults";
-        });
-        add_bot("st_export", "Export", 66, kBgInput, false, [this]() {
-            std::string p = run_cmd_capture({"zenity", "--file-selection", "--save", "--confirm-overwrite", "--filename=lume-preset.json"});
-            if (!p.empty()) {
-                active_tuning_.voice_id = current_voice_opt().voice_id;
-                store_.export_profile(p, active_tuning_);
-                studio_status_text_ = "Exported " + std::filesystem::path(p).filename().string();
-            }
-        });
-        add_bot("st_import", "Import", 66, kBgInput, false, [this]() {
-            std::string p = run_cmd_capture({"zenity", "--file-selection", "--file-filter=JSON | *.json"});
-            if (!p.empty()) {
-                try {
-                    active_tuning_ = store_.import_profile(p);
-                    fx_enabled_ = true;
-                    sync_dsp_from_tuning();
-                    studio_status_text_ = "Imported " + std::filesystem::path(p).filename().string();
-                } catch (const std::exception& e) {
-                    studio_status_text_ = std::string("Import error: ") + e.what();
-                }
-            }
         });
 
-        double rem_w = std::max(80.0, (width_ - pad_x) - bx);
-        auto [sw, sh] = measure_text(cr, studio_status_text_, "Sans 8.5", static_cast<int>(rem_w));
-        draw_text(
-            cr, studio_status_text_, width_ - pad_x - std::min(static_cast<double>(sw), rem_w),
-            y + 9, "Sans 8.5", kFgMuted, static_cast<int>(rem_w), true);
+        y += 48.0;
+
+        // 2. Spacious Interactive 5-Band Parametric Curve Card (single clean card, no nested border)
+        double footer_h = 56.0;
+        double card_h = std::max(260.0, height_ - y - footer_h - 28.0);
+        eq_canvas_rect_ = Rect{pad_x, y, full_w, card_h};
+        draw_eq_curve_and_spectrum(cr, eq_canvas_rect_);
+
+        y += card_h + 14.0;
+
+        // 3. Clean Single Footer Row: Pitch, Speed, Volume sliders + Preview & Save
+        Rect foot{pad_x, y, full_w, footer_h};
+        fill_card(cr, foot, kBgCard, kBorder, 12.0);
+
+        double right_btns_w = 186.0;
+        double sliders_avail = std::max(360.0, foot.w - right_btns_w - 44.0);
+        double sw = (sliders_avail - 36.0) / 3.0;
+        double sx = foot.x + 18.0;
+        double sy = foot.y + 16.0;
+
+        pitch_slider_rect_ = draw_compact_slider(cr, sx, sy, sw, "Pitch", active_tuning_.pitch_hz, -30, 30, "Hz");
+        pace_slider_rect_  = draw_compact_slider(cr, sx + sw + 18.0, sy, sw, "Speed", active_tuning_.rate_pct, -30, 40, "%");
+        vol_slider_rect_   = draw_compact_slider(cr, sx + 2 * (sw + 18.0), sy, sw, "Gain", active_tuning_.volume_pct, -25, 25, "%");
+
+        double bx = foot.x + foot.w - 14.0;
+        bx -= 74.0;
+        draw_button(cr, "st_save_p", Rect{bx, foot.y + 11.0, 74.0, 34.0}, "Save", false, [this]() {
+            active_tuning_.voice_id = current_voice_opt().voice_id;
+            store_.save_voice_override(current_voice_opt().voice_id, active_tuning_);
+            preset_name_input_.clear();
+            preset_modal_open_ = true;
+            focus_field_ = FocusField::PresetName;
+            reset_caret_blink();
+        });
+        bx -= 96.0;
+        bool prev_playing = preview_engine_.is_playing();
+        draw_button(
+            cr, "aud_tuned", Rect{bx, foot.y + 11.0, 88.0, 34.0},
+            prev_playing ? "Stop" : "Preview", true, [this]() { preview_tuned(); });
     }
 
-    Rect draw_hslider(
+    Rect draw_compact_slider(
         cairo_t* cr, double x, double y, double w,
-        std::string_view label, int val, int lo, int hi, const char* unit) {
-        draw_text(cr, label, x, y + 3, "Sans 9", kFgMuted);
+        const char* label, int val, int lo, int hi, const char* unit) {
+        draw_text(cr, label, x, y + 3.0, "Ubuntu Sans, Sans 9.5", kFgMuted);
         char vbuf[32];
         std::snprintf(vbuf, sizeof(vbuf), "%+d%s", val, unit);
-        draw_text(cr, vbuf, x + w - 52, y + 3, "Monospace 9", kAccent);
+        auto [vw, vh] = measure_text(cr, vbuf, "Ubuntu Sans Mono, Monospace 8.5");
+        draw_text(cr, vbuf, x + w - vw, y + 4.0, "Ubuntu Sans Mono, Monospace 8.5", kFgMuted);
 
-        Rect track{x + 62, y + 8, std::max(60.0, w - 124.0), 8.0};
-        rounded_rect_path(cr, track, 4.0);
-        set_color(cr, kBgPlot);
-        api_.cairo_fill_preserve(cr);
-        set_color(cr, kBorder);
-        api_.cairo_set_line_width(cr, 1.0);
-        api_.cairo_stroke(cr);
+        Rect track{x + 42.0, y + 9.0, std::max(54.0, w - 48.0 - vw), 4.0};
+        rounded_rect_path(cr, track, 2.0);
+        set_color(cr, kBgControl);
+        api_.cairo_fill(cr);
 
         double frac = std::clamp(static_cast<double>(val - lo) / static_cast<double>(hi - lo), 0.0, 1.0);
+        double zero_frac = std::clamp(static_cast<double>(0 - lo) / static_cast<double>(hi - lo), 0.0, 1.0);
         double kx = track.x + frac * track.w;
-        double zero_x = track.x + (static_cast<double>(0 - lo) / static_cast<double>(hi - lo)) * track.w;
+        double zx = track.x + zero_frac * track.w;
 
-        Rect fill_r{std::min(kx, zero_x), track.y + 1.5, std::max(2.0, std::fabs(kx - zero_x)), track.h - 3.0};
-        rounded_rect_path(cr, fill_r, 2.0);
+        rounded_rect_path(cr, Rect{std::min(kx, zx), track.y, std::max(2.0, std::fabs(kx - zx)), track.h}, 2.0);
         set_color(cr, kAccent);
         api_.cairo_fill(cr);
 
         api_.cairo_new_path(cr);
-        api_.cairo_arc(cr, kx, track.y + track.h * 0.5, 6.0, 0, 6.2831853);
-        set_color(cr, kAccent);
-        api_.cairo_fill_preserve(cr);
+        api_.cairo_arc(cr, kx, track.y + 2.0, 6.5, 0, 6.2831853);
         set_color(cr, kWhite);
-        api_.cairo_set_line_width(cr, 1.4);
+        api_.cairo_fill_preserve(cr);
+        set_color(cr, kAccent);
+        api_.cairo_set_line_width(cr, 2.0);
         api_.cairo_stroke(cr);
 
-        return Rect{track.x - 6, y, track.w + 12, 24};
+        return Rect{track.x - 6.0, y, track.w + 12.0, 24.0};
     }
 
     void draw_eq_curve_and_spectrum(cairo_t* cr, Rect r) {
-        fill_card(cr, r, kBgPlot, kBorder, 8.0);
-        const double x0 = r.x + 42.0;
-        const double x1 = r.x + r.w - 24.0;
-        const double y0 = r.y + 14.0;
-        const double y1 = r.y + r.h - 22.0;
+        fill_card(cr, r, kBgCard, kBorder, 12.0);
+        const double x0 = r.x + 68.0;
+        const double x1 = r.x + r.w - 52.0;
+        const double y0 = r.y + 28.0;
+        const double y1 = r.y + r.h - 58.0;
         const double y_zero = 0.5 * (y0 + y1);
 
-        // Live 64-bin real-time CUDA/AVX2 spectrum analyzer bars behind the EQ curve!
+        // Delicate live 64-bin spectrum bars behind curve
         auto spec = preview_engine_.is_playing()
             ? preview_engine_.dsp().current_spectrum_db()
             : engine_.dsp().current_spectrum_db();
@@ -1670,24 +1746,24 @@ private:
             double norm = std::clamp((db + 56.0) / 56.0, 0.0, 1.0);
             if (norm > 0.02) {
                 double bh = norm * (y1 - y0);
-                Rect bar{x0 + b * bin_step + 0.8, y1 - bh, std::max(1.5, bin_step - 1.6), bh};
+                Rect bar{x0 + b * bin_step + 1.0, y1 - bh, std::max(1.5, bin_step - 2.0), bh};
                 rounded_rect_path(cr, bar, 1.5);
-                set_color(cr, Color{kIndigo.r, kIndigo.g, kIndigo.b, 0.22 + 0.24 * norm});
+                set_color(cr, Color{kAccent.r, kAccent.g, kAccent.b, 0.10 + 0.18 * norm});
                 api_.cairo_fill(cr);
             }
         }
 
-        // Horizontal dB gridlines (+12, +6, 0, -6, -12)
+        // Clean horizontal dB hairlines (+12, 0, -12)
         for (int db : {12, 6, 0, -6, -12}) {
             double gy = y0 + ((12.0 - db) / 24.0) * (y1 - y0);
             api_.cairo_move_to(cr, x0, gy);
             api_.cairo_line_to(cr, x1, gy);
-            set_color(cr, db == 0 ? hex_rgb(0x353c63) : hex_rgb(0x1c2036));
+            set_color(cr, db == 0 ? kBorderStrong : hex_rgb(0xECE9E3));
             api_.cairo_set_line_width(cr, 1.0);
             api_.cairo_stroke(cr);
             if (db == 12 || db == 0 || db == -12) {
                 std::string lbl = (db == 0) ? "0 dB" : (db > 0 ? "+12" : "-12");
-                draw_text(cr, lbl, r.x + 6, gy - 6, "Sans 8", kFgMuted);
+                draw_text(cr, lbl, r.x + 12, gy - 7, "Ubuntu Sans, Sans 8.5", kFgPlaceholder);
             }
         }
 
@@ -1698,17 +1774,23 @@ private:
             double py = y0 + ((12.0 - active_tuning_.eq[i]) / 24.0) * (y1 - y0);
             pts[i] = {px, py};
 
-            double dash[2] = {2.0, 3.0};
-            api_.cairo_save(cr);
-            api_.cairo_set_dash(cr, dash, 2, 0.0);
             api_.cairo_move_to(cr, px, y0);
             api_.cairo_line_to(cr, px, y1);
-            set_color(cr, hex_rgb(0x1f2540));
+            set_color(cr, hex_rgb(0xEFECE7));
+            api_.cairo_set_line_width(cr, 1.0);
             api_.cairo_stroke(cr);
-            api_.cairo_restore(cr);
 
-            auto [hw, hh] = measure_text(cr, bands[i].hz_label, "Sans 8");
-            draw_text(cr, bands[i].hz_label, px - hw * 0.5, y1 + 4, "Sans 8", kFgMuted);
+            // Band name + live dB readout cleanly stacked below graph
+            std::string top_lbl = std::string(bands[i].label) + "  " + bands[i].hz_label;
+            auto [lw, lh] = measure_text(cr, top_lbl, "Ubuntu Sans, Sans 8.5");
+            draw_text(cr, top_lbl, px - lw * 0.5, y1 + 8.0, "Ubuntu Sans, Sans 8.5", kFgMuted);
+
+            char db_buf[32];
+            std::snprintf(db_buf, sizeof(db_buf), "%+.1f dB", active_tuning_.eq[i]);
+            auto [vw, vh] = measure_text(cr, db_buf, "Ubuntu Sans Mono, Monospace 8.5");
+            draw_text(
+                cr, db_buf, px - vw * 0.5, y1 + 25.0, "Ubuntu Sans Mono, Monospace 8.5",
+                std::fabs(active_tuning_.eq[i]) > 0.05 ? kAccent : kFgPlaceholder);
         }
 
         // Catmull-Rom smooth frequency response curve
@@ -1733,56 +1815,53 @@ private:
         }
         smooth.push_back(pts.back());
 
-        // Translucent ruby area fill to 0 dB axis
+        // Soft ruby wash to 0 dB
         api_.cairo_new_path(cr);
         api_.cairo_move_to(cr, smooth.front().first, y_zero);
         for (auto [sx, sy] : smooth) api_.cairo_line_to(cr, sx, sy);
         api_.cairo_line_to(cr, smooth.back().first, y_zero);
         api_.cairo_close_path(cr);
-        set_color(cr, Color{kAccent.r, kAccent.g, kAccent.b, 0.16});
+        set_color(cr, Color{kAccent.r, kAccent.g, kAccent.b, fx_enabled_ ? 0.11 : 0.04});
         api_.cairo_fill(cr);
 
-        // Ruby response curve stroke
+        // Response curve stroke
         api_.cairo_new_path(cr);
         for (size_t i = 0; i < smooth.size(); ++i) {
             if (i == 0) api_.cairo_move_to(cr, smooth[i].first, smooth[i].second);
             else api_.cairo_line_to(cr, smooth[i].first, smooth[i].second);
         }
-        set_color(cr, kAccent);
-        api_.cairo_set_line_width(cr, 2.5);
+        set_color(cr, fx_enabled_ ? kAccent : kBorderStrong);
+        api_.cairo_set_line_width(cr, 2.2);
         api_.cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
         api_.cairo_stroke(cr);
 
-        // Interactive draggable control nodes
+        // Clean draggable circular nodes
         for (size_t i = 0; i < lume::kNumEqBands; ++i) {
             bool act = (static_cast<int>(i) == drag_eq_band_) || (static_cast<int>(i) == hover_eq_band_);
-            double rad = act ? 6.8 : 5.2;
-            api_.cairo_new_path(cr);
-            api_.cairo_arc(cr, pts[i].first, pts[i].second, rad, 0, 6.2831853);
-            set_color(cr, act ? kPurple : kAccent);
-            api_.cairo_fill_preserve(cr);
-            set_color(cr, kWhite);
-            api_.cairo_set_line_width(cr, 1.6);
-            api_.cairo_stroke(cr);
-
             if (act) {
-                char gbuf[32];
-                std::snprintf(gbuf, sizeof(gbuf), "%+.1f dB", active_tuning_.eq[i]);
-                auto [gw, gh] = measure_text(cr, gbuf, "Sans Bold 8.5");
-                double ty = (pts[i].second > y0 + 22.0) ? (pts[i].second - 20.0) : (pts[i].second + 10.0);
-                draw_text(cr, gbuf, pts[i].first - gw * 0.5, ty, "Sans Bold 8.5", kWhite);
+                api_.cairo_new_path(cr);
+                api_.cairo_arc(cr, pts[i].first, pts[i].second, 11.0, 0, 6.2831853);
+                set_color(cr, kFocusHalo);
+                api_.cairo_fill(cr);
             }
+            api_.cairo_new_path(cr);
+            api_.cairo_arc(cr, pts[i].first, pts[i].second, act ? 6.8 : 5.5, 0, 6.2831853);
+            set_color(cr, kWhite);
+            api_.cairo_fill_preserve(cr);
+            set_color(cr, fx_enabled_ ? kAccent : kFgMuted);
+            api_.cairo_set_line_width(cr, 2.2);
+            api_.cairo_stroke(cr);
         }
     }
 
-    // ── Dropdowns & Modals ───────────────────────────────────────────────────
+    // ── Dropdowns & Clean Light Modals ───────────────────────────────────────
 
     void open_voice_dropdown(Rect anchor) {
         dropdown_open_ = DropdownKind::Voice;
         dropdown_anchor_ = anchor;
         dropdown_scroll_ = std::max(0, selected_voice_idx_ - 3);
         dropdown_items_.clear();
-        for (const auto& v : filtered_voice_opts_) dropdown_items_.push_back(v.label);
+        for (const auto& v : all_voice_opts_) dropdown_items_.push_back(v.label);
         dropdown_on_pick_ = [this](int idx) {
             selected_voice_idx_ = idx;
             load_selected_voice_profile();
@@ -1794,7 +1873,7 @@ private:
 
     void open_speed_dropdown(Rect anchor) {
         static const std::array<std::pair<const char*, int>, 7> kSpeeds{{
-            {"-25%", -25}, {"-15%", -15}, {"+0%", 0}, {"+15%", 15}, {"+25%", 25}, {"+50%", 50}, {"+75%", 75},
+            {"0.75x", -25}, {"0.85x", -15}, {"1.0x", 0}, {"1.15x", 15}, {"1.25x", 25}, {"1.5x", 50}, {"1.75x", 75},
         }};
         dropdown_open_ = DropdownKind::Speed;
         dropdown_anchor_ = anchor;
@@ -1822,7 +1901,6 @@ private:
             active_tuning_.effect = keys[static_cast<size_t>(idx)];
             fx_enabled_ = true;
             sync_dsp_from_tuning();
-            studio_status_text_ = "Active studio FX: " + active_tuning_.effect;
         };
     }
 
@@ -1841,7 +1919,6 @@ private:
             active_tuning_.eq = list[static_cast<size_t>(idx)].eq;
             fx_enabled_ = true;
             sync_dsp_from_tuning();
-            studio_status_text_ = "Applied EQ curve: " + list[static_cast<size_t>(idx)].label;
         };
     }
 
@@ -1860,91 +1937,111 @@ private:
         if (dropdown_items_.empty()) return;
         const int max_vis = 10;
         const int vis = std::min(static_cast<int>(dropdown_items_.size()), max_vis);
-        const double item_h = 28.0;
-        const double box_w = std::max(180.0, dropdown_anchor_.w);
-        const double box_h = vis * item_h + 8.0;
-        double bx = std::min(dropdown_anchor_.x, width_ - box_w - 12.0);
-        double by = dropdown_anchor_.y + dropdown_anchor_.h + 4.0;
-        if (by + box_h > height_ - 8.0) {
-            by = std::max(8.0, dropdown_anchor_.y - box_h - 4.0);
+        const double item_h = 30.0;
+        const double box_w = std::max(200.0, dropdown_anchor_.w);
+        const double box_h = vis * item_h + 10.0;
+        double bx = std::min(dropdown_anchor_.x, width_ - box_w - 14.0);
+        double by = dropdown_anchor_.y + dropdown_anchor_.h + 5.0;
+        if (by + box_h > height_ - 10.0) {
+            by = std::max(10.0, dropdown_anchor_.y - box_h - 5.0);
         }
 
-        fill_card(cr, Rect{bx, by, box_w, box_h}, kBgHeader, kAccent, 8.0);
+        // Subtle elevation shadow
+        rounded_rect_path(cr, Rect{bx, by + 3.0, box_w, box_h}, 10.0);
+        set_color(cr, Color{0, 0, 0, 0.08});
+        api_.cairo_fill(cr);
+
+        fill_card(cr, Rect{bx, by, box_w, box_h}, kBgCard, kBorderStrong, 10.0);
         dropdown_scroll_ = std::clamp(
             dropdown_scroll_, 0, std::max(0, static_cast<int>(dropdown_items_.size()) - vis));
 
         for (int i = 0; i < vis; ++i) {
             int real_idx = dropdown_scroll_ + i;
-            Rect ir{bx + 4.0, by + 4.0 + i * item_h, box_w - 8.0, item_h};
+            Rect ir{bx + 5.0, by + 5.0 + i * item_h, box_w - 10.0, item_h};
             if (ir.contains(mouse_x_, mouse_y_)) {
-                rounded_rect_path(cr, ir, 5.0);
-                set_color(cr, kAccent);
+                rounded_rect_path(cr, ir, 6.0);
+                set_color(cr, kBgControl);
                 api_.cairo_fill(cr);
-                draw_text(cr, dropdown_items_[static_cast<size_t>(real_idx)], ir.x + 8, ir.y + 6, "Sans Bold 9", kWhite, static_cast<int>(ir.w - 16), true);
-            } else {
-                draw_text(cr, dropdown_items_[static_cast<size_t>(real_idx)], ir.x + 8, ir.y + 6, "Sans 9", kFg, static_cast<int>(ir.w - 16), true);
             }
+            draw_text(
+                cr, dropdown_items_[static_cast<size_t>(real_idx)], ir.x + 10.0, ir.y + 6.0,
+                "Ubuntu Sans, Sans 9.5", kFg, static_cast<int>(ir.w - 20.0), true);
             dropdown_item_rects_.push_back(ir);
+        }
+    }
+
+    void draw_single_line_input(cairo_t* cr, Rect r, std::string_view val, std::string_view placeholder, bool focused) {
+        draw_focus_card(cr, r, focused, 8.0);
+        bool empty = val.empty();
+        auto [tw, th] = draw_text(
+            cr, empty ? placeholder : val, r.x + 12.0, r.y + (r.h - 17.0) * 0.5,
+            "Ubuntu Sans, Sans 10", empty ? kFgPlaceholder : kFg, static_cast<int>(r.w - 24.0), true);
+        if (focused && is_caret_visible_now()) {
+            double cx = r.x + 12.0 + (empty ? 0.0 : std::min(r.w - 26.0, static_cast<double>(tw) + 1.0));
+            rounded_rect_path(cr, Rect{cx, r.y + 8.0, 2.0, r.h - 16.0}, 1.0);
+            set_color(cr, kAccent);
+            api_.cairo_fill(cr);
         }
     }
 
     void draw_library_modal(cairo_t* cr) {
         api_.cairo_rectangle(cr, 0, 0, width_, height_);
-        set_color(cr, Color{0.03, 0.04, 0.08, 0.72});
+        set_color(cr, Color{0.10, 0.10, 0.12, 0.28});
         api_.cairo_fill(cr);
 
-        Rect m{width_ * 0.5 - 290, height_ * 0.5 - 230, 580, 460};
-        fill_card(cr, m, kBgHeader, kAccent, 12.0);
-        draw_text(cr, "Open Book (Local Library, EPUB, PDF, TXT, Markdown)", m.x + 18, m.y + 14, "Sans Bold 11", kFg);
+        Rect m{width_ * 0.5 - 270.0, height_ * 0.5 - 215.0, 540.0, 430.0};
+        fill_card(cr, m, kBgCard, kBorderStrong, 14.0);
+        draw_text(cr, "Open Book", m.x + 20.0, m.y + 16.0, "Ubuntu Sans, Sans Bold 11", kFg);
 
-        Rect search_r{m.x + 18, m.y + 44, m.w - 36, 34};
-        fill_card(cr, search_r, kBgInput, kAccent, 7.0);
-        draw_text(
-            cr, library_query_.empty() ? "Type to filter ~/VDT/books..." : library_query_,
-            search_r.x + 10, search_r.y + 8, "Sans 10",
-            library_query_.empty() ? kFgMuted : kFg, static_cast<int>(search_r.w - 20), true);
+        library_search_rect_ = Rect{m.x + 20.0, m.y + 46.0, m.w - 40.0, 34.0};
+        draw_single_line_input(
+            cr, library_search_rect_, library_query_, "Filter library...",
+            focus_field_ == FocusField::LibrarySearch);
 
-        library_list_rect_ = Rect{m.x + 18, m.y + 88, m.w - 36, 306};
-        fill_card(cr, library_list_rect_, kBgCard, kBorder, 8.0);
+        library_list_rect_ = Rect{m.x + 20.0, m.y + 90.0, m.w - 40.0, 276.0};
+        fill_card(cr, library_list_rect_, kBgPlot, kBorder, 9.0);
 
-        const int vis = 10;
+        const int vis = 9;
         const double row_h = 30.0;
         library_scroll_ = std::clamp(
             library_scroll_, 0, std::max(0, static_cast<int>(library_filtered_.size()) - vis));
 
         if (library_filtered_.empty()) {
             draw_text(
-                cr, "No matching books in ~/VDT/books. Click Browse File... or Browse Folder... below.",
-                library_list_rect_.x + 14, library_list_rect_.y + 16, "Sans 9.5", kFgMuted);
+                cr, "Choose a file or folder below (.epub, .pdf, .md, .txt).",
+                library_list_rect_.x + 14.0, library_list_rect_.y + 16.0, "Ubuntu Sans, Sans 9.5", kFgMuted);
         } else {
             for (int i = 0; i < vis && (library_scroll_ + i) < static_cast<int>(library_filtered_.size()); ++i) {
                 int idx = library_scroll_ + i;
                 const auto& ent = library_filtered_[static_cast<size_t>(idx)];
-                Rect rr{library_list_rect_.x + 4, library_list_rect_.y + 4 + i * row_h, library_list_rect_.w - 8, row_h - 2};
+                Rect rr{library_list_rect_.x + 4.0, library_list_rect_.y + 4.0 + i * row_h, library_list_rect_.w - 8.0, row_h - 2.0};
                 bool sel = (idx == library_selected_);
                 if (sel) {
                     rounded_rect_path(cr, rr, 6.0);
-                    set_color(cr, kAccent);
+                    set_color(cr, kSelectionBg);
                     api_.cairo_fill(cr);
                 }
-                std::string lbl = ent.label + (ent.saved_chapter > 0 ? ("  [ch " + std::to_string(ent.saved_chapter + 1) + "]") : "");
-                draw_text(cr, lbl, rr.x + 10, rr.y + 6, sel ? "Sans Bold 9.5" : "Sans 9.5", sel ? kWhite : kFg, static_cast<int>(rr.w - 20), true);
+                std::string lbl = ent.label + (ent.saved_chapter > 0 ? ("  (Ch. " + std::to_string(ent.saved_chapter + 1) + ")") : "");
+                draw_text(
+                    cr, lbl, rr.x + 10.0, rr.y + 6.0,
+                    sel ? "Ubuntu Sans, Sans Bold 9.5" : "Ubuntu Sans, Sans 9.5",
+                    sel ? kAccent : kFg, static_cast<int>(rr.w - 20.0), true);
             }
         }
 
-        auto mk_modal_btn = [&](const char* id, Rect br, const char* txt, Color bg, bool bold, std::function<void()> fn) {
+        auto modal_btn = [&](const char* id, Rect br, const char* txt, bool prim, std::function<void()> fn) {
             rounded_rect_path(cr, br, 8.0);
-            set_color(cr, br.contains(mouse_x_, mouse_y_) ? kBgHover : bg);
-            api_.cairo_fill_preserve(cr);
-            set_color(cr, kBorder);
-            api_.cairo_stroke(cr);
-            auto [tw, th] = measure_text(cr, txt, bold ? "Sans Bold 9.5" : "Sans 9.5");
-            draw_text(cr, txt, br.x + (br.w - tw) * 0.5, br.y + (br.h - th) * 0.5, bold ? "Sans Bold 9.5" : "Sans 9.5", bold ? kWhite : kFg);
+            bool hov = br.contains(mouse_x_, mouse_y_);
+            set_color(cr, prim ? (hov ? kAccentHov : kAccent) : (hov ? kBgHover : kBgControl));
+            api_.cairo_fill(cr);
+            const char* fnt = prim ? "Ubuntu Sans, Sans Bold 9.5" : "Ubuntu Sans, Sans 9.5";
+            auto [tw, th] = measure_text(cr, txt, fnt);
+            draw_text(cr, txt, br.x + (br.w - tw) * 0.5, br.y + (br.h - th) * 0.5, fnt, prim ? kWhite : kFg);
             buttons_.push_back(ButtonHit{id, br, std::move(fn)});
         };
 
-        double by = m.y + m.h - 50;
-        mk_modal_btn("lib_open", Rect{m.x + 18, by, 126, 36}, "Open Selected", kAccent, true, [this]() {
+        double by = m.y + m.h - 50.0;
+        modal_btn("lib_open", Rect{m.x + 20.0, by, 100.0, 34.0}, "Open", true, [this]() {
             if (!library_filtered_.empty() && library_selected_ < static_cast<int>(library_filtered_.size())) {
                 std::string p = library_filtered_[static_cast<size_t>(library_selected_)].path;
                 library_modal_open_ = false;
@@ -1952,63 +2049,203 @@ private:
                 load_book_path(p);
             }
         });
-        mk_modal_btn("lib_file", Rect{m.x + 152, by, 122, 36}, "Browse File...", kBgInput, false, [this]() {
+        modal_btn("lib_file", Rect{m.x + 128.0, by, 114.0, 34.0}, "Browse File...", false, [this]() {
             browse_file_dialog(false);
         });
-        mk_modal_btn("lib_dir", Rect{m.x + 282, by, 132, 36}, "Browse Folder...", kBgInput, false, [this]() {
+        modal_btn("lib_dir", Rect{m.x + 250.0, by, 126.0, 34.0}, "Browse Folder...", false, [this]() {
             browse_file_dialog(true);
         });
-        mk_modal_btn("lib_close", Rect{m.x + m.w - 102, by, 84, 36}, "Close", kBgInput, false, [this]() {
+        modal_btn("lib_close", Rect{m.x + m.w - 98.0, by, 78.0, 34.0}, "Cancel", false, [this]() {
             library_modal_open_ = false;
             focus_field_ = FocusField::Editor;
+            reset_caret_blink();
         });
     }
 
     void draw_preset_modal(cairo_t* cr) {
         api_.cairo_rectangle(cr, 0, 0, width_, height_);
-        set_color(cr, Color{0.03, 0.04, 0.08, 0.72});
+        set_color(cr, Color{0.10, 0.10, 0.12, 0.28});
         api_.cairo_fill(cr);
 
-        Rect m{width_ * 0.5 - 200, height_ * 0.5 - 85, 400, 170};
-        fill_card(cr, m, kBgHeader, kAccent, 12.0);
-        draw_text(cr, "Save Custom Voice + 5-Band EQ Preset", m.x + 18, m.y + 16, "Sans Bold 10.5", kFg);
+        Rect m{width_ * 0.5 - 185.0, height_ * 0.5 - 82.0, 370.0, 164.0};
+        fill_card(cr, m, kBgCard, kBorderStrong, 14.0);
+        draw_text(cr, "Save Preset", m.x + 20.0, m.y + 16.0, "Ubuntu Sans, Sans Bold 10.5", kFg);
 
-        Rect inp{m.x + 18, m.y + 52, m.w - 36, 36};
-        fill_card(cr, inp, kBgInput, kAccent, 7.0);
-        draw_text(
-            cr, preset_name_input_.empty() ? "e.g. midnight_velvet" : preset_name_input_,
-            inp.x + 10, inp.y + 9, "Sans 10", preset_name_input_.empty() ? kFgMuted : kFg);
+        preset_input_rect_ = Rect{m.x + 20.0, m.y + 50.0, m.w - 40.0, 36.0};
+        draw_single_line_input(
+            cr, preset_input_rect_, preset_name_input_, "Preset name (optional)",
+            focus_field_ == FocusField::PresetName);
 
         auto save_now = [this]() {
             if (!preset_name_input_.empty()) {
                 active_tuning_.voice_id = current_voice_opt().voice_id;
                 store_.save_custom_profile(preset_name_input_, active_tuning_);
                 rebuild_voice_options(true);
-                studio_status_text_ = "Saved custom preset '" + preset_name_input_ + "'";
             }
             preset_modal_open_ = false;
-            focus_field_ = FocusField::Editor;
+            focus_field_ = FocusField::None;
         };
 
-        Rect b_save{m.x + 18, m.y + 112, 110, 36};
+        Rect b_save{m.x + 20.0, m.y + 108.0, 96.0, 34.0};
         rounded_rect_path(cr, b_save, 8.0);
-        set_color(cr, kAccent);
+        set_color(cr, b_save.contains(mouse_x_, mouse_y_) ? kAccentHov : kAccent);
         api_.cairo_fill(cr);
-        draw_text(cr, "Save Preset", b_save.x + 18, b_save.y + 9, "Sans Bold 9.5", kWhite);
+        auto [sw, sh] = measure_text(cr, "Save", "Ubuntu Sans, Sans Bold 9.5");
+        draw_text(cr, "Save", b_save.x + (b_save.w - sw) * 0.5, b_save.y + (b_save.h - sh) * 0.5, "Ubuntu Sans, Sans Bold 9.5", kWhite);
         buttons_.push_back(ButtonHit{"pr_save", b_save, save_now});
 
-        Rect b_cancel{m.x + 138, m.y + 112, 90, 36};
+        Rect b_cancel{m.x + 124.0, m.y + 108.0, 88.0, 34.0};
         rounded_rect_path(cr, b_cancel, 8.0);
-        set_color(cr, kBgInput);
+        set_color(cr, b_cancel.contains(mouse_x_, mouse_y_) ? kBgHover : kBgControl);
         api_.cairo_fill(cr);
-        draw_text(cr, "Cancel", b_cancel.x + 22, b_cancel.y + 9, "Sans 9.5", kFg);
+        auto [cw, ch] = measure_text(cr, "Done", "Ubuntu Sans, Sans 9.5");
+        draw_text(cr, "Done", b_cancel.x + (b_cancel.w - cw) * 0.5, b_cancel.y + (b_cancel.h - ch) * 0.5, "Ubuntu Sans, Sans 9.5", kFg);
         buttons_.push_back(ButtonHit{"pr_cancel", b_cancel, [this]() {
             preset_modal_open_ = false;
-            focus_field_ = FocusField::Editor;
+            focus_field_ = FocusField::None;
         }});
     }
 
-    // ── X11 Window Setup, Painting, & Input Event Handling ───────────────────
+    // ── X11 Cursors, Window Metadata, CSD Drag/Resize, & Light Icon ──────────
+
+    void init_x11_cursors() {
+        if (!display_) return;
+        cur_arrow_ = XCreateFontCursor(display_, XC_left_ptr);
+        cur_ibeam_ = XCreateFontCursor(display_, XC_xterm);
+        cur_hand_  = XCreateFontCursor(display_, XC_hand2);
+        cur_nwse_  = XCreateFontCursor(display_, XC_fleur);
+        cur_nesw_  = XCreateFontCursor(display_, XC_fleur);
+        cur_we_    = XCreateFontCursor(display_, XC_sb_h_double_arrow);
+        cur_ns_    = XCreateFontCursor(display_, XC_sb_v_double_arrow);
+    }
+
+    void set_x11_cursor(CursorKind kind) {
+        if (!display_ || !window_ || kind == active_cursor_) return;
+        active_cursor_ = kind;
+        Cursor c = cur_arrow_;
+        switch (kind) {
+            case CursorKind::IBeam:      c = cur_ibeam_; break;
+            case CursorKind::Hand:       c = cur_hand_; break;
+            case CursorKind::ResizeNWSE: c = cur_nwse_; break;
+            case CursorKind::ResizeNESW: c = cur_nesw_; break;
+            case CursorKind::ResizeWE:   c = cur_we_; break;
+            case CursorKind::ResizeNS:   c = cur_ns_; break;
+            case CursorKind::Arrow:      c = cur_arrow_; break;
+        }
+        if (c) XDefineCursor(display_, window_, c);
+    }
+
+    int hit_resize_direction(double x, double y) const noexcept {
+        if (window_maximized_) return -1;
+        constexpr double kEdge = 5.0;
+        bool left   = x < kEdge;
+        bool right  = x >= (width_ - kEdge);
+        bool top    = y < kEdge;
+        bool bottom = y >= (height_ - kEdge);
+        if (top && left)     return 0;  // _NET_WM_MOVERESIZE_SIZE_TOPLEFT
+        if (top && right)    return 2;  // _NET_WM_MOVERESIZE_SIZE_TOPRIGHT
+        if (bottom && right) return 4;  // _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT
+        if (bottom && left)  return 6;  // _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT
+        if (top)             return 1;  // _NET_WM_MOVERESIZE_SIZE_TOP
+        if (right)           return 3;  // _NET_WM_MOVERESIZE_SIZE_RIGHT
+        if (bottom)          return 5;  // _NET_WM_MOVERESIZE_SIZE_BOTTOM
+        if (left)            return 7;  // _NET_WM_MOVERESIZE_SIZE_LEFT
+        return -1;
+    }
+
+    void trigger_wm_moveresize(int x_root, int y_root, int direction) {
+        if (!display_ || !window_) return;
+        XUngrabPointer(display_, CurrentTime);
+        Atom moveresize = XInternAtom(display_, "_NET_WM_MOVERESIZE", False);
+        XEvent xev{};
+        xev.xclient.type = ClientMessage;
+        xev.xclient.window = window_;
+        xev.xclient.message_type = moveresize;
+        xev.xclient.format = 32;
+        xev.xclient.data.l[0] = x_root;
+        xev.xclient.data.l[1] = y_root;
+        xev.xclient.data.l[2] = direction;
+        xev.xclient.data.l[3] = Button1;
+        xev.xclient.data.l[4] = 1;
+        XSendEvent(
+            display_, DefaultRootWindow(display_), False,
+            SubstructureRedirectMask | SubstructureNotifyMask, &xev);
+        XFlush(display_);
+    }
+
+    void toggle_window_maximize() {
+        if (!display_ || !window_) return;
+        window_maximized_ = !window_maximized_;
+        Atom wm_state = XInternAtom(display_, "_NET_WM_STATE", False);
+        Atom max_h = XInternAtom(display_, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        Atom max_v = XInternAtom(display_, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+        XEvent xev{};
+        xev.xclient.type = ClientMessage;
+        xev.xclient.window = window_;
+        xev.xclient.message_type = wm_state;
+        xev.xclient.format = 32;
+        xev.xclient.data.l[0] = 2;  // _NET_WM_STATE_TOGGLE
+        xev.xclient.data.l[1] = static_cast<long>(max_h);
+        xev.xclient.data.l[2] = static_cast<long>(max_v);
+        xev.xclient.data.l[3] = 1;
+        XSendEvent(
+            display_, DefaultRootWindow(display_), False,
+            SubstructureRedirectMask | SubstructureNotifyMask, &xev);
+        XFlush(display_);
+    }
+
+    void append_cairo_net_wm_icon(std::vector<unsigned long>& out, int sz) {
+        cairo_surface_t* surf = api_.cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
+        if (!surf) return;
+        cairo_t* cr = api_.cairo_create(surf);
+
+        // Light Ubuntu Yaru porcelain rounded squircle + faceted Ruby GEM (transparent corners)
+        double pad = std::max(1.5, sz * 0.07);
+        Rect tile{pad, pad, sz - 2.0 * pad, sz - 2.0 * pad};
+        cairo_pattern_t* pat = api_.cairo_pattern_create_linear(0, pad, 0, sz - pad);
+        api_.cairo_pattern_add_color_stop_rgba(pat, 0.0, 1.0, 1.0, 1.0, 1.0);
+        api_.cairo_pattern_add_color_stop_rgba(pat, 1.0, 0.949, 0.937, 0.918, 1.0);
+        rounded_rect_path(cr, tile, sz * 0.22);
+        api_.cairo_set_source(cr, pat);
+        api_.cairo_fill_preserve(cr);
+        api_.cairo_pattern_destroy(pat);
+
+        set_color(cr, hex_rgb(0xDDD9D2));
+        api_.cairo_set_line_width(cr, std::max(1.0, sz * 0.025));
+        api_.cairo_stroke(cr);
+
+        double gem_sz = sz * 0.64;
+        draw_bare_gem(cr, (sz - gem_sz) * 0.5, (sz - gem_sz) * 0.5 + sz * 0.02, gem_sz);
+
+        api_.cairo_surface_flush(surf);
+        unsigned char* raw = api_.cairo_image_surface_get_data(surf);
+        int stride = api_.cairo_image_surface_get_stride(surf);
+
+        out.push_back(static_cast<unsigned long>(sz));
+        out.push_back(static_cast<unsigned long>(sz));
+        for (int y = 0; y < sz; ++y) {
+            const auto* row = reinterpret_cast<const uint32_t*>(raw + y * stride);
+            for (int x = 0; x < sz; ++x) {
+                uint32_t px = row[x];
+                uint32_t a = (px >> 24U) & 0xFFU;
+                if (a == 0) {
+                    out.push_back(0UL);
+                } else {
+                    uint32_t r = std::min(255U, (((px >> 16U) & 0xFFU) * 255U + a / 2U) / a);
+                    uint32_t g = std::min(255U, (((px >> 8U) & 0xFFU) * 255U + a / 2U) / a);
+                    uint32_t b = std::min(255U, ((px & 0xFFU) * 255U + a / 2U) / a);
+                    out.push_back(
+                        (static_cast<unsigned long>(a) << 24U) |
+                        (static_cast<unsigned long>(r) << 16U) |
+                        (static_cast<unsigned long>(g) << 8U) |
+                        static_cast<unsigned long>(b));
+                }
+            }
+        }
+
+        api_.cairo_destroy(cr);
+        api_.cairo_surface_destroy(surf);
+    }
 
     void setup_x11_window_metadata() {
         XStoreName(display_, window_, "Lume");
@@ -2018,6 +2255,13 @@ private:
         XChangeProperty(
             display_, window_, net_wm_name, utf8_str, 8, PropModeReplace,
             reinterpret_cast<const unsigned char*>(title), 4);
+
+        // Remove redundant dark Mutter titlebar so our single light Ubuntu GEM HeaderBar is unified
+        Atom motif_hints = XInternAtom(display_, "_MOTIF_WM_HINTS", False);
+        MotifWmHints hints{2UL, 0UL, 0UL, 0L, 0UL};
+        XChangeProperty(
+            display_, window_, motif_hints, motif_hints, 32, PropModeReplace,
+            reinterpret_cast<const unsigned char*>(&hints), 5);
 
         XClassHint* ch = XAllocClassHint();
         if (ch) {
@@ -2030,8 +2274,8 @@ private:
         XSizeHints* sh = XAllocSizeHints();
         if (sh) {
             sh->flags = PMinSize;
-            sh->min_width = 860;
-            sh->min_height = 620;
+            sh->min_width = 760;
+            sh->min_height = 520;
             XSetWMNormalHints(display_, window_, sh);
             XFree(sh);
         }
@@ -2039,25 +2283,11 @@ private:
         wm_delete_ = XInternAtom(display_, "WM_DELETE_WINDOW", False);
         XSetWMProtocols(display_, window_, &wm_delete_, 1);
 
-        // Set 32x32 ARGB _NET_WM_ICON directly from faceted Lume GEM geometry
-        std::vector<unsigned long> icon_data(2 + 32 * 32, 0);
-        icon_data[0] = 32;
-        icon_data[1] = 32;
-        for (int py = 0; py < 32; ++py) {
-            for (int px = 0; px < 32; ++px) {
-                double nx = (px - 15.5) / 15.5;
-                double ny = (py - 15.5) / 15.5;
-                unsigned long argb = 0xFF13162BUL;
-                if (std::fabs(nx) > 0.88 || std::fabs(ny) > 0.88) {
-                    argb = 0xFFF35670UL;
-                } else if (ny >= -0.65 && ny <= -0.20 && std::fabs(nx) <= (0.45 + (ny + 0.65) * 0.8)) {
-                    argb = 0xFFFAB2C0UL;
-                } else if (ny > -0.20 && ny <= 0.72 && std::fabs(nx) <= 0.80 * (1.0 - (ny + 0.20) / 0.94)) {
-                    argb = (nx < 0) ? 0xFFF07B92UL : 0xFFDA3B59UL;
-                }
-                icon_data[2 + static_cast<size_t>(py * 32 + px)] = argb;
-            }
-        }
+        // Multi-size (32x32 + 64x64) Cairo-rendered Light Porcelain + Ruby GEM _NET_WM_ICON
+        std::vector<unsigned long> icon_data;
+        icon_data.reserve(2 + 32 * 32 + 2 + 64 * 64);
+        append_cairo_net_wm_icon(icon_data, 32);
+        append_cairo_net_wm_icon(icon_data, 64);
         Atom net_icon = XInternAtom(display_, "_NET_WM_ICON", False);
         XChangeProperty(
             display_, window_, net_icon, XA_CARDINAL, 32, PropModeReplace,
@@ -2086,6 +2316,9 @@ private:
             win_surface_ = nullptr;
         }
         if (display_) {
+            for (Cursor* c : {&cur_arrow_, &cur_ibeam_, &cur_hand_, &cur_nwse_, &cur_nesw_, &cur_we_, &cur_ns_}) {
+                if (*c) { XFreeCursor(display_, *c); *c = 0; }
+            }
             if (window_) {
                 XDestroyWindow(display_, window_);
                 window_ = 0;
@@ -2095,11 +2328,79 @@ private:
         }
     }
 
+    void update_hover_cursor(double mx, double my) {
+        int rdir = hit_resize_direction(mx, my);
+        if (rdir == 0 || rdir == 4) { set_x11_cursor(CursorKind::ResizeNWSE); return; }
+        if (rdir == 2 || rdir == 6) { set_x11_cursor(CursorKind::ResizeNESW); return; }
+        if (rdir == 3 || rdir == 7) { set_x11_cursor(CursorKind::ResizeWE); return; }
+        if (rdir == 1 || rdir == 5) { set_x11_cursor(CursorKind::ResizeNS); return; }
+
+        if (dropdown_open_ != DropdownKind::None) {
+            for (const auto& ir : dropdown_item_rects_) {
+                if (ir.contains(mx, my)) { set_x11_cursor(CursorKind::Hand); return; }
+            }
+            set_x11_cursor(CursorKind::Arrow);
+            return;
+        }
+
+        if (preset_modal_open_) {
+            if (preset_input_rect_.contains(mx, my)) { set_x11_cursor(CursorKind::IBeam); return; }
+            for (const auto& b : buttons_) {
+                if ((b.id == "pr_save" || b.id == "pr_cancel") && b.rect.contains(mx, my)) {
+                    set_x11_cursor(CursorKind::Hand); return;
+                }
+            }
+            set_x11_cursor(CursorKind::Arrow);
+            return;
+        }
+
+        if (library_modal_open_) {
+            if (library_search_rect_.contains(mx, my)) { set_x11_cursor(CursorKind::IBeam); return; }
+            if (library_list_rect_.contains(mx, my) && !library_filtered_.empty()) {
+                set_x11_cursor(CursorKind::Hand); return;
+            }
+            for (const auto& b : buttons_) {
+                if (b.id.rfind("lib_", 0) == 0 && b.rect.contains(mx, my)) {
+                    set_x11_cursor(CursorKind::Hand); return;
+                }
+            }
+            set_x11_cursor(CursorKind::Arrow);
+            return;
+        }
+
+        for (const auto& b : buttons_) {
+            if (b.rect.contains(mx, my)) { set_x11_cursor(CursorKind::Hand); return; }
+        }
+
+        if (studio_mode_) {
+            if (eq_canvas_rect_.contains(mx, my) || pitch_slider_rect_.contains(mx, my) ||
+                pace_slider_rect_.contains(mx, my) || vol_slider_rect_.contains(mx, my)) {
+                set_x11_cursor(CursorKind::Hand);
+                return;
+            }
+        } else {
+            if (chapters_.size() > 1 && bookmark_strip_rect_.contains(mx, my)) {
+                set_x11_cursor(CursorKind::Hand);
+                return;
+            }
+            if (engine_.is_playing() || active_speak_chunk_.has_value()) {
+                for (const auto& sh : sentence_hits_) {
+                    if (sh.rect.contains(mx, my)) { set_x11_cursor(CursorKind::Hand); return; }
+                }
+            } else if (reader_card_rect_.contains(mx, my)) {
+                set_x11_cursor(CursorKind::IBeam);
+                return;
+            }
+        }
+
+        set_x11_cursor(CursorKind::Arrow);
+    }
+
     void apply_eq_canvas_drag(double mx, double my) {
-        const double x0 = eq_canvas_rect_.x + 42.0;
-        const double x1 = eq_canvas_rect_.x + eq_canvas_rect_.w - 24.0;
-        const double y0 = eq_canvas_rect_.y + 14.0;
-        const double y1 = eq_canvas_rect_.y + eq_canvas_rect_.h - 22.0;
+        const double x0 = eq_canvas_rect_.x + 68.0;
+        const double x1 = eq_canvas_rect_.x + eq_canvas_rect_.w - 52.0;
+        const double y0 = eq_canvas_rect_.y + 28.0;
+        const double y1 = eq_canvas_rect_.y + eq_canvas_rect_.h - 58.0;
         if (drag_eq_band_ < 0) {
             double best = 1e9;
             for (size_t i = 0; i < lume::kNumEqBands; ++i) {
@@ -2111,14 +2412,6 @@ private:
         double frac = std::clamp((my - y0) / std::max(1.0, y1 - y0), 0.0, 1.0);
         double gain = std::round((12.0 - frac * 24.0) * 2.0) / 2.0;
         active_tuning_.eq[static_cast<size_t>(drag_eq_band_)] = gain;
-        sync_dsp_from_tuning();
-        needs_redraw_ = true;
-    }
-
-    void apply_eq_fader_drag(size_t band_idx, double my) {
-        const Rect& sr = eq_slider_rects_[band_idx];
-        double frac = std::clamp((my - (sr.y + 4.0)) / 52.0, 0.0, 1.0);
-        active_tuning_.eq[band_idx] = std::round((12.0 - frac * 24.0) * 2.0) / 2.0;
         sync_dsp_from_tuning();
         needs_redraw_ = true;
     }
@@ -2138,10 +2431,28 @@ private:
                 }
                 break;
 
+            case FocusIn:
+                window_focused_ = true;
+                reset_caret_blink();
+                needs_redraw_ = true;
+                break;
+
+            case FocusOut:
+                window_focused_ = false;
+                needs_redraw_ = true;
+                break;
+
+            case LeaveNotify:
+                mouse_x_ = -1.0;
+                mouse_y_ = -1.0;
+                hover_eq_band_ = -1;
+                needs_redraw_ = true;
+                break;
+
             case ConfigureNotify:
                 if (ev.xconfigure.width != width_ || ev.xconfigure.height != height_) {
-                    width_ = std::max(860, ev.xconfigure.width);
-                    height_ = std::max(620, ev.xconfigure.height);
+                    width_ = std::max(760, ev.xconfigure.width);
+                    height_ = std::max(520, ev.xconfigure.height);
                     if (win_surface_) {
                         api_.cairo_xlib_surface_set_size(win_surface_, width_, height_);
                     }
@@ -2158,9 +2469,6 @@ private:
                 mouse_y_ = ev.xmotion.y;
                 if (drag_target_ == DragTarget::EqCanvas) {
                     apply_eq_canvas_drag(mouse_x_, mouse_y_);
-                } else if (drag_target_ >= DragTarget::EqSlider0 && drag_target_ <= DragTarget::EqSlider4) {
-                    size_t idx = static_cast<size_t>(static_cast<int>(drag_target_) - static_cast<int>(DragTarget::EqSlider0));
-                    apply_eq_fader_drag(idx, mouse_y_);
                 } else if (drag_target_ == DragTarget::Pitch) {
                     apply_hslider_drag(pitch_slider_rect_, -30, 30, active_tuning_.pitch_hz, mouse_x_);
                 } else if (drag_target_ == DragTarget::Pace) {
@@ -2168,17 +2476,18 @@ private:
                 } else if (drag_target_ == DragTarget::Volume) {
                     apply_hslider_drag(vol_slider_rect_, -25, 25, active_tuning_.volume_pct, mouse_x_);
                 } else if (studio_mode_ && eq_canvas_rect_.contains(mouse_x_, mouse_y_)) {
-                    const double x0 = eq_canvas_rect_.x + 42.0;
-                    const double x1 = eq_canvas_rect_.x + eq_canvas_rect_.w - 24.0;
+                    const double x0 = eq_canvas_rect_.x + 68.0;
+                    const double x1 = eq_canvas_rect_.x + eq_canvas_rect_.w - 52.0;
                     int hov = -1;
                     for (size_t i = 0; i < lume::kNumEqBands; ++i) {
                         double bx = x0 + (static_cast<double>(i) / static_cast<double>(lume::kNumEqBands - 1)) * (x1 - x0);
-                        if (std::fabs(bx - mouse_x_) <= 22.0) { hov = static_cast<int>(i); break; }
+                        if (std::fabs(bx - mouse_x_) <= 26.0) { hov = static_cast<int>(i); break; }
                     }
                     hover_eq_band_ = hov;
                 } else {
                     hover_eq_band_ = -1;
                 }
+                update_hover_cursor(mouse_x_, mouse_y_);
                 needs_redraw_ = true;
                 break;
             }
@@ -2190,7 +2499,6 @@ private:
                 mouse_y_ = by;
                 needs_redraw_ = true;
 
-                // Mouse wheel scrolling (Button4 = up, Button5 = down)
                 if (ev.xbutton.button == Button4 || ev.xbutton.button == Button5) {
                     int dir = (ev.xbutton.button == Button4) ? -1 : 1;
                     if (dropdown_open_ != DropdownKind::None) {
@@ -2198,7 +2506,7 @@ private:
                     } else if (library_modal_open_) {
                         library_scroll_ = std::max(0, library_scroll_ + dir * 2);
                     } else if (!studio_mode_) {
-                        double max_s = std::max(0.0, reader_content_h_ - (reader_card_rect_.h - 40.0));
+                        double max_s = std::max(0.0, reader_content_h_ - (reader_card_rect_.h - 44.0));
                         reader_scroll_y_ = std::clamp(reader_scroll_y_ + dir * 48.0, 0.0, max_s);
                     }
                     break;
@@ -2206,7 +2514,14 @@ private:
 
                 if (ev.xbutton.button != Button1) break;
 
-                // 1. Active Dropdown Overlay click
+                // 0. Native CSD Window Edge/Corner Resize
+                int rdir = hit_resize_direction(bx, by);
+                if (rdir >= 0) {
+                    trigger_wm_moveresize(ev.xbutton.x_root, ev.xbutton.y_root, rdir);
+                    break;
+                }
+
+                // 1. Dropdown Overlay
                 if (dropdown_open_ != DropdownKind::None) {
                     for (size_t i = 0; i < dropdown_item_rects_.size(); ++i) {
                         if (dropdown_item_rects_[i].contains(bx, by)) {
@@ -2221,23 +2536,33 @@ private:
                     break;
                 }
 
-                // 2. Preset Modal click
+                // 2. Preset Modal
                 if (preset_modal_open_) {
+                    if (preset_input_rect_.contains(bx, by)) {
+                        focus_field_ = FocusField::PresetName;
+                        reset_caret_blink();
+                        return true;
+                    }
                     for (auto it = buttons_.rbegin(); it != buttons_.rend(); ++it) {
                         if ((it->id == "pr_save" || it->id == "pr_cancel") && it->rect.contains(bx, by)) {
                             it->action();
-                            return true;
+                            return !close_requested_;
                         }
                     }
                     break;
                 }
 
-                // 3. Library Modal click
+                // 3. Library Modal
                 if (library_modal_open_) {
+                    if (library_search_rect_.contains(bx, by)) {
+                        focus_field_ = FocusField::LibrarySearch;
+                        reset_caret_blink();
+                        return true;
+                    }
                     for (auto it = buttons_.rbegin(); it != buttons_.rend(); ++it) {
                         if (it->id.rfind("lib_", 0) == 0 && it->rect.contains(bx, by)) {
                             it->action();
-                            return true;
+                            return !close_requested_;
                         }
                     }
                     if (library_list_rect_.contains(bx, by) && !library_filtered_.empty()) {
@@ -2257,33 +2582,34 @@ private:
                     break;
                 }
 
-                // 4. Registered Buttons
+                // 4. Buttons (HeaderBar switcher, window controls, transport, etc.)
                 for (auto it = buttons_.rbegin(); it != buttons_.rend(); ++it) {
                     if (it->rect.contains(bx, by)) {
                         it->action();
-                        return true;
+                        return !close_requested_;
                     }
                 }
 
-                // 5. Studio Sliders, EQ Curve, & Search Input
-                if (studio_mode_) {
-                    if (studio_search_rect_.contains(bx, by)) {
-                        focus_field_ = FocusField::StudioSearch;
-                        break;
+                // 5. Unified HeaderBar native window move & double-click maximize
+                if (by <= kHeaderHeight) {
+                    if (ev.xbutton.time - last_header_click_time_ < 320) {
+                        last_header_click_time_ = 0;
+                        toggle_window_maximize();
+                    } else {
+                        last_header_click_time_ = ev.xbutton.time;
+                        trigger_wm_moveresize(ev.xbutton.x_root, ev.xbutton.y_root, 8);
                     }
-                    focus_field_ = FocusField::Editor;
+                    break;
+                }
+
+                // 6. Content interactions
+                if (studio_mode_) {
+                    focus_field_ = FocusField::None;
                     if (eq_canvas_rect_.contains(bx, by)) {
                         drag_target_ = DragTarget::EqCanvas;
                         drag_eq_band_ = -1;
                         apply_eq_canvas_drag(bx, by);
                         break;
-                    }
-                    for (size_t i = 0; i < lume::kNumEqBands; ++i) {
-                        if (eq_slider_rects_[i].contains(bx, by)) {
-                            drag_target_ = static_cast<DragTarget>(static_cast<int>(DragTarget::EqSlider0) + static_cast<int>(i));
-                            apply_eq_fader_drag(i, by);
-                            return true;
-                        }
                     }
                     if (pitch_slider_rect_.contains(bx, by)) {
                         drag_target_ = DragTarget::Pitch;
@@ -2301,25 +2627,35 @@ private:
                         break;
                     }
                 } else {
-                    focus_field_ = FocusField::Editor;
-                    // Right-edge Chapter Bookmark Strip seek
                     if (chapters_.size() > 1 && bookmark_strip_rect_.contains(bx, by)) {
                         double rel = std::clamp(
                             (by - bookmark_strip_rect_.y) / std::max(1.0, bookmark_strip_rect_.h), 0.0, 0.9999);
                         select_chapter(static_cast<int>(rel * chapters_.size()));
                         break;
                     }
-                    // Click any sentence in live Reader to jump and read immediately!
-                    for (const auto& sh : sentence_hits_) {
-                        if (sh.rect.contains(bx, by)) {
-                            active_speak_chunk_ = sh.chunk_idx;
-                            if (engine_.is_playing()) {
-                                engine_.seek_chunk(sh.chunk_idx);
-                            } else {
-                                start_playback_from(sh.chunk_idx);
+                    if (engine_.is_playing() || active_speak_chunk_.has_value()) {
+                        for (const auto& sh : sentence_hits_) {
+                            if (sh.rect.contains(bx, by)) {
+                                active_speak_chunk_ = sh.chunk_idx;
+                                if (engine_.is_playing()) {
+                                    engine_.seek_chunk(sh.chunk_idx);
+                                } else {
+                                    start_playback_from(sh.chunk_idx);
+                                }
+                                break;
                             }
-                            break;
                         }
+                    } else if (reader_card_rect_.contains(bx, by)) {
+                        focus_field_ = FocusField::Editor;
+                        editor_select_all_ = false;
+                        reset_caret_blink();
+                        if (win_surface_) {
+                            cairo_t* tcr = api_.cairo_create(win_surface_);
+                            editor_cursor_ = static_cast<size_t>(editor_byte_index_at(tcr, bx, by));
+                            api_.cairo_destroy(tcr);
+                        }
+                    } else {
+                        focus_field_ = FocusField::None;
                     }
                 }
                 break;
@@ -2337,18 +2673,21 @@ private:
                 int len = XLookupString(&ev.xkey, buf, sizeof(buf) - 1, &ks, nullptr);
                 bool ctrl = (ev.xkey.state & ControlMask) != 0;
                 needs_redraw_ = true;
+                reset_caret_blink();
 
                 if (ks == XK_Escape) {
                     if (dropdown_open_ != DropdownKind::None) {
                         dropdown_open_ = DropdownKind::None;
                     } else if (preset_modal_open_) {
                         preset_modal_open_ = false;
-                        focus_field_ = FocusField::Editor;
+                        focus_field_ = FocusField::None;
                     } else if (library_modal_open_) {
                         library_modal_open_ = false;
                         focus_field_ = FocusField::Editor;
-                    } else {
+                    } else if (engine_.is_playing() || preview_engine_.is_playing()) {
                         stop_playback();
+                    } else if (editor_select_all_) {
+                        editor_select_all_ = false;
                     }
                     break;
                 }
@@ -2364,31 +2703,22 @@ private:
                 if (ctrl && (ks == XK_e || ks == XK_E)) {
                     studio_mode_ = !studio_mode_;
                     dropdown_open_ = DropdownKind::None;
-                    break;
-                }
-                if (ctrl && (ks == XK_v || ks == XK_V) && !studio_mode_ && !library_modal_open_) {
-                    std::string clip = read_system_clipboard();
-                    if (!clip.empty()) {
-                        stop_playback();
-                        set_editor_text(std::move(clip));
-                        status_text_ = "Pasted clipboard text";
-                    }
+                    focus_field_ = studio_mode_ ? FocusField::None : FocusField::Editor;
                     break;
                 }
 
                 if (preset_modal_open_) {
-                    if (ks == XK_Return) {
+                    if (ks == XK_Return || ks == XK_KP_Enter) {
                         if (!preset_name_input_.empty()) {
                             active_tuning_.voice_id = current_voice_opt().voice_id;
                             store_.save_custom_profile(preset_name_input_, active_tuning_);
                             rebuild_voice_options(true);
-                            studio_status_text_ = "Saved custom preset '" + preset_name_input_ + "'";
                         }
                         preset_modal_open_ = false;
-                        focus_field_ = FocusField::Editor;
+                        focus_field_ = FocusField::None;
                     } else if (ks == XK_BackSpace) {
                         utf8_pop_back(preset_name_input_);
-                    } else if (len > 0 && static_cast<unsigned char>(buf[0]) >= 32) {
+                    } else if (len > 0 && static_cast<unsigned char>(buf[0]) >= 32 && !ctrl) {
                         preset_name_input_.append(buf, static_cast<size_t>(len));
                     }
                     break;
@@ -2400,8 +2730,8 @@ private:
                         if (library_selected_ < library_scroll_) library_scroll_ = library_selected_;
                     } else if (ks == XK_Down && library_selected_ + 1 < static_cast<int>(library_filtered_.size())) {
                         ++library_selected_;
-                        if (library_selected_ >= library_scroll_ + 10) library_scroll_ = library_selected_ - 9;
-                    } else if (ks == XK_Return && !library_filtered_.empty()) {
+                        if (library_selected_ >= library_scroll_ + 9) library_scroll_ = library_selected_ - 8;
+                    } else if ((ks == XK_Return || ks == XK_KP_Enter) && !library_filtered_.empty()) {
                         std::string p = library_filtered_[static_cast<size_t>(library_selected_)].path;
                         library_modal_open_ = false;
                         focus_field_ = FocusField::Editor;
@@ -2409,64 +2739,110 @@ private:
                     } else if (ks == XK_BackSpace) {
                         utf8_pop_back(library_query_);
                         filter_library_entries();
-                    } else if (len > 0 && static_cast<unsigned char>(buf[0]) >= 32) {
+                    } else if (len > 0 && static_cast<unsigned char>(buf[0]) >= 32 && !ctrl) {
                         library_query_.append(buf, static_cast<size_t>(len));
                         filter_library_entries();
                     }
                     break;
                 }
 
-                if (studio_mode_ && focus_field_ == FocusField::StudioSearch) {
-                    if (ks == XK_BackSpace) {
-                        utf8_pop_back(studio_search_query_);
-                        apply_voice_filter();
-                    } else if (len > 0 && static_cast<unsigned char>(buf[0]) >= 32) {
-                        studio_search_query_.append(buf, static_cast<size_t>(len));
-                        apply_voice_filter();
-                    }
-                    break;
-                }
-
-                // Reader keyboard navigation & direct prose typing
                 if (!studio_mode_) {
                     if (engine_.is_playing()) {
                         if (ks == XK_Left) { skip_sentence(-1); break; }
                         if (ks == XK_Right) { skip_sentence(1); break; }
                         if (ks == XK_space) { toggle_play_pause(); break; }
                     } else {
-                        if (ks == XK_BackSpace) {
+                        focus_field_ = FocusField::Editor;
+                        if (ctrl && (ks == XK_a || ks == XK_A)) {
                             if (has_user_text_ && !editor_text_.empty()) {
-                                utf8_pop_back(editor_text_);
+                                editor_select_all_ = true;
+                                editor_cursor_ = editor_text_.size();
+                            }
+                            break;
+                        }
+                        if (ctrl && (ks == XK_v || ks == XK_V)) {
+                            std::string clip = read_system_clipboard();
+                            if (!clip.empty()) {
+                                insert_at_editor_cursor(clip);
+                            }
+                            break;
+                        }
+                        if (ks == XK_Left) {
+                            editor_select_all_ = false;
+                            editor_cursor_ = utf8_prev_pos(editor_text_, editor_cursor_);
+                        } else if (ks == XK_Right) {
+                            editor_select_all_ = false;
+                            editor_cursor_ = utf8_next_pos(editor_text_, editor_cursor_);
+                        } else if (ks == XK_Home) {
+                            editor_select_all_ = false;
+                            if (ctrl) {
+                                editor_cursor_ = 0;
+                            } else {
+                                size_t pos = utf8_clamp_pos(editor_text_, editor_cursor_);
+                                while (pos > 0 && editor_text_[pos - 1] != '\n') --pos;
+                                editor_cursor_ = pos;
+                            }
+                        } else if (ks == XK_End) {
+                            editor_select_all_ = false;
+                            if (ctrl) {
+                                editor_cursor_ = editor_text_.size();
+                            } else {
+                                size_t pos = utf8_clamp_pos(editor_text_, editor_cursor_);
+                                while (pos < editor_text_.size() && editor_text_[pos] != '\n') ++pos;
+                                editor_cursor_ = pos;
+                            }
+                        } else if (ks == XK_BackSpace) {
+                            if (has_user_text_ && !editor_text_.empty()) {
+                                if (editor_select_all_) {
+                                    editor_text_.clear();
+                                    editor_cursor_ = 0;
+                                    editor_select_all_ = false;
+                                } else if (editor_cursor_ > 0) {
+                                    size_t prev = utf8_prev_pos(editor_text_, editor_cursor_);
+                                    editor_text_.erase(prev, editor_cursor_ - prev);
+                                    editor_cursor_ = prev;
+                                }
+                                if (editor_text_.empty()) has_user_text_ = false;
+                            }
+                        } else if (ks == XK_Delete) {
+                            if (has_user_text_ && !editor_text_.empty()) {
+                                if (editor_select_all_) {
+                                    editor_text_.clear();
+                                    editor_cursor_ = 0;
+                                    editor_select_all_ = false;
+                                } else if (editor_cursor_ < editor_text_.size()) {
+                                    size_t nxt = utf8_next_pos(editor_text_, editor_cursor_);
+                                    editor_text_.erase(editor_cursor_, nxt - editor_cursor_);
+                                }
                                 if (editor_text_.empty()) has_user_text_ = false;
                             }
                         } else if (ks == XK_Return || ks == XK_KP_Enter) {
-                            has_user_text_ = true;
-                            editor_text_.push_back('\n');
+                            insert_at_editor_cursor("\n");
                         } else if (len > 0 && static_cast<unsigned char>(buf[0]) >= 32 && !ctrl) {
-                            has_user_text_ = true;
-                            editor_text_.append(buf, static_cast<size_t>(len));
+                            insert_at_editor_cursor(std::string_view(buf, static_cast<size_t>(len)));
                         }
                     }
                 }
                 break;
             }
+
             default:
                 break;
         }
-        return true;
+        return !close_requested_;
     }
 };
 
 void print_gui_help() {
     std::cout
         << "usage: lume-gui [options]\n\n"
-        << "Lume " << LUME_VERSION_STRING << " Native C++20 & CUDA Desktop Voice Reader and 5-Band Studio\n\n"
+        << "Lume " << LUME_VERSION_STRING << " Desktop Voice Reader and Equalizer\n\n"
         << "options:\n"
         << "  -h, --help                         Show this help message and exit\n"
         << "  --book PATH                        Pre-load a TXT, MD, EPUB, PDF, or chapter folder\n"
-        << "  --studio                           Open directly onto the docked Studio & 5-Band EQ tab\n"
+        << "  --studio                           Open directly onto the Equalizer view\n"
         << "  --self-test                        Run deterministic UI, Cairo/Pango, and DSP self-test\n"
-        << "  --render-screenshots R.png S.png   Render headless Reader and Studio PNG views\n";
+        << "  --render-screenshots R.png S.png   Render headless Reader and Equalizer PNG views\n";
 }
 
 }  // namespace
