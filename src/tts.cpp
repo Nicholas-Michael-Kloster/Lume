@@ -1056,12 +1056,14 @@ std::vector<VoiceInfo> list_available_voices() {
         std::string friendly = prof.display_name.empty() ? vid : prof.display_name;
         out.push_back(VoiceInfo{vid, friendly, "Female", loc, is_local});
     }
-    const std::array<VoiceInfo, 9> kExtraOpenWeight{{
+    const std::array<VoiceInfo, 11> kExtraOpenWeight{{
         {"kokoro:lume_baritone", "Lume Baritone (Kokoro Blend)", "Male", "en-GB", true},
         {"kokoro:am_michael", "Michael (Kokoro-82M US)", "Male", "en-US", true},
         {"kokoro:bm_george", "George (Kokoro-82M UK)", "Male", "en-GB", true},
         {"pocket:marius", "Marius (Kyutai Pocket TTS)", "Male", "en-US", true},
         {"pocket:george", "George (Kyutai Pocket v3)", "Male", "en-GB", true},
+        {"chatterbox:marcus", "Marcus (Chatterbox Turbo)", "Male", "en-US", true},
+        {"chatterbox:julian", "Julian (Chatterbox Turbo)", "Male", "en-US", true},
         {"qwen3:ryan", "Ryan (Qwen3-TTS 0.6B)", "Male", "en-US", true},
         {"qwen3:aiden", "Aiden (Qwen3-TTS 0.6B)", "Male", "en-US", true},
         {"orpheus:leo", "Leo (Orpheus 3B GGUF)", "Male", "en-US", true},

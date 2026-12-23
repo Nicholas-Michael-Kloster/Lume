@@ -49,7 +49,15 @@ final class LumeSpeechCoordinator: NSObject, WKScriptMessageHandler, AVSpeechSyn
             let allVoices = AVSpeechSynthesisVoice.speechVoices()
             let enVoices = allVoices.filter { $0.language.lowercased().hasPrefix("en") }
             let chosen = enVoices.isEmpty ? allVoices : enVoices
-            let voices = chosen.map { ["id": $0.identifier, "name": $0.name, "lang": $0.language] }
+            let voices: [[String: String]] = chosen.map { v in
+                let genderStr: String
+                switch v.gender {
+                case .female: genderStr = "Female"
+                case .male: genderStr = "Male"
+                default: genderStr = "Voice"
+                }
+                return ["id": v.identifier, "name": v.name, "lang": v.language, "gender": genderStr]
+            }
             if let data = try? JSONSerialization.data(withJSONObject: voices),
                let json = String(data: data, encoding: .utf8) {
                 webView?.evaluateJavaScript("window.__onLumeAppleVoices && window.__onLumeAppleVoices(\(json));")

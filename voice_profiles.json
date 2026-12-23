@@ -311,15 +311,25 @@
       "effect": "zoe_velvet",
       "tagline": "Kyutai Pocket TTS v3 expanded speaker embedding (MIT / CC BY 4.0)"
     },
-    "chatterbox:turbo": {
+    "chatterbox:clara": {
       "shortcut": "chatterbox",
-      "display_name": "Chatterbox Turbo (MIT ONNX)",
+      "display_name": "Clara (Chatterbox Turbo)",
       "pitch": 0,
       "rate": 0,
       "volume": 0,
       "eq": {"warmth": 1.0, "body": -0.8, "mid": 0.4, "presence": 1.8, "air": 2.0},
       "effect": "podcast_pro",
-      "tagline": "4-bit ONNX Chatterbox Turbo supporting [laugh], [chuckle], and [cough] cues (MIT)"
+      "tagline": "Female Chatterbox Turbo ONNX narrator supporting [laugh], [chuckle], and [cough] cues (MIT)"
+    },
+    "chatterbox:elena": {
+      "shortcut": "cb-elena",
+      "display_name": "Elena (Chatterbox Turbo)",
+      "pitch": 0,
+      "rate": 0,
+      "volume": 0,
+      "eq": {"warmth": 1.2, "body": -0.8, "mid": 0.2, "presence": 1.8, "air": 2.2},
+      "effect": "zoe_velvet",
+      "tagline": "Expressive female Chatterbox Turbo ONNX storyteller backed by CC0 LibriVox reference (MIT)"
     },
     "qwen3:serena": {
       "shortcut": "serena",

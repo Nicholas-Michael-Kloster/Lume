@@ -1791,17 +1791,18 @@ class LumeApp(tk.Tk):
 
         for v in en_voices:
             name = v["ShortName"]
+            gender = v.get("Gender") or "Female"
             is_native = bool(v.get("NativeApp") or name in _tts.NATIVE_VOICE_IDS)
             if is_native:
                 display = display_names.get(name) or v.get("FriendlyName") or name
-                label = f"★ {display}"
+                label = f"★ {display}" if f"({gender}" in display else f"★ {display} ({gender})"
             else:
                 parts = name.split("-")
                 frag = parts[2] if len(parts) > 2 else name
                 raw = frag.replace("Neural", "").replace("Multilingual", " (ML)")
                 display = display_names.get(name) or self._DISPLAY_NAMES.get(frag, raw)
                 prefix = "★ " if name == pref_id else ""
-                label = f"{prefix}{display} · {v['Locale']}"
+                label = f"{prefix}{display} ({gender}, {v['Locale']})"
             meta = {
                 "voice_id": name,
                 "gender": v.get("Gender", "Unknown"),

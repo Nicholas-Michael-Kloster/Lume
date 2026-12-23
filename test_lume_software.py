@@ -129,12 +129,20 @@ class LumeSoftwareTests(unittest.TestCase):
         self.assertIn("openTtsSettings", main_java)
         self.assertIn("KEY_FEATURE_NOT_INSTALLED", main_java)
         self.assertIn("KEY_PARAM_VOLUME", main_java)
+        self.assertIn("KNOWN_GOOGLE_VOICES", main_java)
+        self.assertIn("obj.put(\"gender\"", main_java)
 
         web_html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn("window.__onLumeAndroidVoices", web_html)
         self.assertIn("window.onvoiceschanged", web_html)
         self.assertIn("window.__onLumeNativeError", web_html)
         self.assertIn("builtin:lume_warm", web_html)
+        self.assertIn("Zoe Built-in (Female, Offline)", web_html)
+        self.assertIn("Atlas Built-in (Male, Offline)", web_html)
+        self.assertIn("Female Voices (Offline)", web_html)
+        self.assertIn("Male Voices (Offline)", web_html)
+        self.assertIn("genderFemale", web_html)
+        self.assertIn("genderMale", web_html)
         self.assertIn("openTtsSettingsBtn", web_html)
 
         # Apple iOS / Xcode
@@ -231,7 +239,9 @@ class LumeSoftwareTests(unittest.TestCase):
         voices = lume_local_tts.list_open_weight_voices()
         engines = {v["engine"] for v in voices}
         self.assertEqual(engines, {"kokoro", "pocket", "chatterbox", "qwen3", "orpheus"})
-        self.assertGreaterEqual(len(voices), 70)
+        self.assertGreaterEqual(len(voices), 75)
+        for v in voices:
+            self.assertIn(v["gender"], ("Female", "Male"), f"Voice missing Female/Male label: {v}")
 
         # Ensure zero non-commercial license traps (no CPML / CC-BY-NC)
         for fam, meta in lume_local_tts.MODEL_FAMILIES.items():
@@ -245,7 +255,7 @@ class LumeSoftwareTests(unittest.TestCase):
             ("velvet", "kokoro:lume_velvet"),
             ("midnight", "kokoro:lume_midnight"),
             ("alba", "pocket:alba"),
-            ("chatterbox", "chatterbox:turbo"),
+            ("chatterbox", "chatterbox:clara"),
             ("serena", "qwen3:serena"),
             ("tara", "orpheus:tara"),
         ):
@@ -260,7 +270,7 @@ class LumeSoftwareTests(unittest.TestCase):
                 timeout=15,
             )
             self.assertEqual(lst.returncode, 0, lst.stderr)
-            for vid in ("kokoro:lume_velvet", "pocket:alba", "chatterbox:turbo", "qwen3:serena", "orpheus:tara"):
+            for vid in ("kokoro:lume_velvet", "pocket:alba", "chatterbox:clara", "chatterbox:marcus", "qwen3:serena", "orpheus:tara"):
                 self.assertIn(vid, lst.stdout)
 
     def test_ubuntu_deb_and_linux_packaging_scripts(self):

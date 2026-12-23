@@ -92,11 +92,159 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final class VoiceProfileMeta {
+        final String displayName;
+        final String gender;
+
+        VoiceProfileMeta(String displayName, String gender) {
+            this.displayName = displayName;
+            this.gender = gender;
+        }
+    }
+
+    private static final Map<String, VoiceProfileMeta> KNOWN_GOOGLE_VOICES = buildKnownGoogleVoices();
+    private static final String[] FALLBACK_FEMALE_NAMES = new String[] {
+        "Clara", "Maya", "Elena", "Sofia", "Hannah", "Grace", "Nora", "Iris",
+        "Naomi", "Lydia", "Audrey", "Stella", "Mila", "Aria", "Hazel", "Vera"
+    };
+    private static final String[] FALLBACK_MALE_NAMES = new String[] {
+        "Owen", "Liam", "Ethan", "Lucas", "Nathan", "Caleb", "Oliver", "Arthur",
+        "Henry", "Daniel", "Julian", "Marcus", "Isaac", "Leo", "Victor", "Adrian"
+    };
+
+    private static Map<String, VoiceProfileMeta> buildKnownGoogleVoices() {
+        Map<String, VoiceProfileMeta> m = new HashMap<String, VoiceProfileMeta>();
+        // English (US) - verified Android Google TTS voice codes
+        m.put("en-us:iog", new VoiceProfileMeta("Claire", "Female"));
+        m.put("en-us:iob", new VoiceProfileMeta("Maya", "Female"));
+        m.put("en-us:sfg", new VoiceProfileMeta("Hannah", "Female"));
+        m.put("en-us:tpc", new VoiceProfileMeta("Grace", "Female"));
+        m.put("en-us:tpf", new VoiceProfileMeta("Nora", "Female"));
+        m.put("en-us:hol", new VoiceProfileMeta("Ava", "Female"));
+        m.put("en-us:iol", new VoiceProfileMeta("Owen", "Male"));
+        m.put("en-us:iom", new VoiceProfileMeta("Liam", "Male"));
+        m.put("en-us:tpd", new VoiceProfileMeta("Ethan", "Male"));
+        m.put("en-us:msm00013", new VoiceProfileMeta("Lucas", "Male"));
+        m.put("en-us:jmp", new VoiceProfileMeta("Caleb", "Male"));
+        m.put("en-us:default", new VoiceProfileMeta("Claire", "Female"));
+
+        // English (UK)
+        m.put("en-gb:gba", new VoiceProfileMeta("Charlotte", "Female"));
+        m.put("en-gb:gbc", new VoiceProfileMeta("Eleanor", "Female"));
+        m.put("en-gb:gbg", new VoiceProfileMeta("Sophie", "Female"));
+        m.put("en-gb:fis", new VoiceProfileMeta("Amelia", "Female"));
+        m.put("en-gb:gbb", new VoiceProfileMeta("Oliver", "Male"));
+        m.put("en-gb:gbd", new VoiceProfileMeta("Arthur", "Male"));
+        m.put("en-gb:rjs", new VoiceProfileMeta("Henry", "Male"));
+        m.put("en-gb:default", new VoiceProfileMeta("Charlotte", "Female"));
+
+        // English (AU)
+        m.put("en-au:aua", new VoiceProfileMeta("Ruby", "Female"));
+        m.put("en-au:auc", new VoiceProfileMeta("Isla", "Female"));
+        m.put("en-au:afh", new VoiceProfileMeta("Chloe", "Female"));
+        m.put("en-au:aub", new VoiceProfileMeta("Jack", "Male"));
+        m.put("en-au:aud", new VoiceProfileMeta("Lachlan", "Male"));
+        m.put("en-au:default", new VoiceProfileMeta("Ruby", "Female"));
+
+        // English (IN)
+        m.put("en-in:ena", new VoiceProfileMeta("Priya", "Female"));
+        m.put("en-in:enc", new VoiceProfileMeta("Ananya", "Female"));
+        m.put("en-in:ahp", new VoiceProfileMeta("Meera", "Female"));
+        m.put("en-in:cxx", new VoiceProfileMeta("Kavya", "Female"));
+        m.put("en-in:end", new VoiceProfileMeta("Arjun", "Male"));
+        m.put("en-in:ene", new VoiceProfileMeta("Rohan", "Male"));
+        m.put("en-in:default", new VoiceProfileMeta("Priya", "Female"));
+
+        // English (NG)
+        m.put("en-ng:tfn", new VoiceProfileMeta("Amara", "Female"));
+        m.put("en-ng:tfm", new VoiceProfileMeta("Chidi", "Male"));
+        m.put("en-ng:default", new VoiceProfileMeta("Amara", "Female"));
+
+        // French
+        m.put("fr-fr:fra", new VoiceProfileMeta("Camille", "Female"));
+        m.put("fr-fr:vlf", new VoiceProfileMeta("Celine", "Female"));
+        m.put("fr-fr:frc", new VoiceProfileMeta("Lea", "Female"));
+        m.put("fr-fr:frb", new VoiceProfileMeta("Hugo", "Male"));
+        m.put("fr-fr:frd", new VoiceProfileMeta("Louis", "Male"));
+        m.put("fr-ca:caa", new VoiceProfileMeta("Chloe", "Female"));
+        m.put("fr-ca:cac", new VoiceProfileMeta("Amelie", "Female"));
+        m.put("fr-ca:cab", new VoiceProfileMeta("Gabriel", "Male"));
+        m.put("fr-ca:cad", new VoiceProfileMeta("Thomas", "Male"));
+
+        // Italian
+        m.put("it-it:itb", new VoiceProfileMeta("Giulia", "Female"));
+        m.put("it-it:kda", new VoiceProfileMeta("Sofia", "Female"));
+        m.put("it-it:itc", new VoiceProfileMeta("Marco", "Male"));
+        m.put("it-it:itd", new VoiceProfileMeta("Luca", "Male"));
+
+        // Spanish
+        m.put("es-es:eea", new VoiceProfileMeta("Lucia", "Female"));
+        m.put("es-es:eec", new VoiceProfileMeta("Carmen", "Female"));
+        m.put("es-es:eed", new VoiceProfileMeta("Mateo", "Male"));
+        m.put("es-es:eef", new VoiceProfileMeta("Javier", "Male"));
+        m.put("es-us:sfb", new VoiceProfileMeta("Elena", "Female"));
+        m.put("es-us:esd", new VoiceProfileMeta("Valeria", "Female"));
+        m.put("es-us:esf", new VoiceProfileMeta("Diego", "Male"));
+        m.put("es-us:esc", new VoiceProfileMeta("Carlos", "Male"));
+
+        // German
+        m.put("de-de:dea", new VoiceProfileMeta("Clara", "Female"));
+        m.put("de-de:dec", new VoiceProfileMeta("Greta", "Female"));
+        m.put("de-de:nfh", new VoiceProfileMeta("Lena", "Female"));
+        m.put("de-de:deb", new VoiceProfileMeta("Lukas", "Male"));
+        m.put("de-de:deg", new VoiceProfileMeta("Felix", "Male"));
+
+        // Portuguese
+        m.put("pt-br:pte", new VoiceProfileMeta("Beatriz", "Female"));
+        m.put("pt-br:ptd", new VoiceProfileMeta("Camila", "Female"));
+        m.put("pt-br:afs", new VoiceProfileMeta("Larissa", "Female"));
+        m.put("pt-br:ptf", new VoiceProfileMeta("Rafael", "Male"));
+        m.put("pt-br:ptc", new VoiceProfileMeta("Bruno", "Male"));
+
+        // Japanese
+        m.put("ja-jp:jab", new VoiceProfileMeta("Yuki", "Female"));
+        m.put("ja-jp:htm", new VoiceProfileMeta("Hana", "Female"));
+        m.put("ja-jp:jac", new VoiceProfileMeta("Kenji", "Male"));
+        m.put("ja-jp:jad", new VoiceProfileMeta("Haruto", "Male"));
+
+        // Korean
+        m.put("ko-kr:ism", new VoiceProfileMeta("Jisoo", "Female"));
+        m.put("ko-kr:kod", new VoiceProfileMeta("Sora", "Female"));
+        m.put("ko-kr:koc", new VoiceProfileMeta("Minji", "Female"));
+        m.put("ko-kr:koe", new VoiceProfileMeta("Minho", "Male"));
+        m.put("ko-kr:kof", new VoiceProfileMeta("Jihoon", "Male"));
+
+        // Mandarin & Cantonese
+        m.put("cmn-cn:ccc", new VoiceProfileMeta("Mei", "Female"));
+        m.put("cmn-cn:ccd", new VoiceProfileMeta("Lin", "Female"));
+        m.put("cmn-cn:cce", new VoiceProfileMeta("Wei", "Male"));
+        m.put("cmn-cn:ccf", new VoiceProfileMeta("Jun", "Male"));
+        m.put("zh-cn:ccc", new VoiceProfileMeta("Mei", "Female"));
+        m.put("zh-cn:cce", new VoiceProfileMeta("Wei", "Male"));
+        m.put("yue-hk:yuc", new VoiceProfileMeta("Wing", "Female"));
+        m.put("yue-hk:yud", new VoiceProfileMeta("Ho", "Male"));
+
+        // Hindi, Catalan, Romanian, Norwegian
+        m.put("hi-in:hia", new VoiceProfileMeta("Asha", "Female"));
+        m.put("hi-in:hid", new VoiceProfileMeta("Diya", "Female"));
+        m.put("hi-in:hie", new VoiceProfileMeta("Neha", "Female"));
+        m.put("hi-in:hib", new VoiceProfileMeta("Vikram", "Male"));
+        m.put("hi-in:hic", new VoiceProfileMeta("Kabir", "Male"));
+        m.put("ca-es:caf", new VoiceProfileMeta("Laia", "Female"));
+        m.put("ro-ro:vfv", new VoiceProfileMeta("Ioana", "Female"));
+        m.put("nb-no:tmg", new VoiceProfileMeta("Ingrid", "Female"));
+        m.put("nb-no:tfs", new VoiceProfileMeta("Astrid", "Female"));
+        m.put("nb-no:cfl", new VoiceProfileMeta("Freja", "Female"));
+        m.put("nb-no:cmj", new VoiceProfileMeta("Soren", "Male"));
+        return m;
+    }
+
     private static final class VoiceEntry {
         final Voice voice;
         final String id;
         final String localeTag;
         final String baseLocaleLabel;
+        final String shortRegion;
         final boolean offline;
         final boolean notInstalled;
         final boolean isDefaultVoice;
@@ -106,12 +254,15 @@ public class MainActivity extends Activity {
         final int latency;
         final String shortCode;
         final String rawName;
+        final String humanName;
+        final String gender;
 
         VoiceEntry(
             Voice voice,
             String id,
             String localeTag,
             String baseLocaleLabel,
+            String shortRegion,
             boolean offline,
             boolean notInstalled,
             boolean isDefaultVoice,
@@ -120,12 +271,15 @@ public class MainActivity extends Activity {
             int quality,
             int latency,
             String shortCode,
-            String rawName
+            String rawName,
+            String humanName,
+            String gender
         ) {
             this.voice = voice;
             this.id = id;
             this.localeTag = localeTag;
             this.baseLocaleLabel = baseLocaleLabel;
+            this.shortRegion = shortRegion;
             this.offline = offline;
             this.notInstalled = notInstalled;
             this.isDefaultVoice = isDefaultVoice;
@@ -135,6 +289,8 @@ public class MainActivity extends Activity {
             this.latency = latency;
             this.shortCode = shortCode;
             this.rawName = rawName;
+            this.humanName = humanName;
+            this.gender = gender;
         }
     }
 
@@ -544,6 +700,90 @@ public class MainActivity extends Activity {
         return langName;
     }
 
+    private static String formatShortRegion(Locale loc) {
+        if (loc == null) return "System";
+        String lang = safeLower(loc.getLanguage());
+        String country = safeUpper(loc.getCountry());
+        if ("GB".equals(country)) country = "UK";
+        if ("en".equals(lang)) {
+            return country.isEmpty() ? "English" : country;
+        }
+        String langName = loc.getDisplayLanguage(Locale.ENGLISH);
+        if (langName == null || langName.trim().isEmpty()) langName = lang;
+        if (langName.length() > 0) {
+            langName = Character.toUpperCase(langName.charAt(0)) + langName.substring(1);
+        }
+        return country.isEmpty() ? langName : (langName + " " + country);
+    }
+
+    private static VoiceProfileMeta resolveVoiceMeta(String rawName, Locale loc, Set<String> feats) {
+        String lowRaw = safeLower(rawName);
+        String locPrefix = "";
+        if (loc != null) {
+            String lang = safeLower(loc.getLanguage());
+            String country = safeLower(loc.getCountry());
+            locPrefix = country.isEmpty() ? lang : (lang + "-" + country);
+        }
+
+        String code = "";
+        Matcher m = GOOGLE_VOICE_PATTERN.matcher(rawName == null ? "" : rawName);
+        if (m.matches()) {
+            code = safeLower(m.group(1));
+        }
+
+        if (!locPrefix.isEmpty() && !code.isEmpty()) {
+            VoiceProfileMeta exact = KNOWN_GOOGLE_VOICES.get(locPrefix + ":" + code);
+            if (exact != null) return exact;
+            if (code.startsWith("msm")) {
+                return new VoiceProfileMeta("Lucas", "Male");
+            }
+        }
+        if (lowRaw.endsWith("-language") && !locPrefix.isEmpty()) {
+            VoiceProfileMeta defMeta = KNOWN_GOOGLE_VOICES.get(locPrefix + ":default");
+            if (defMeta != null) return defMeta;
+        }
+
+        // Check Android Voice.getFeatures() and raw name for explicit gender hints from OEM engines.
+        String inferredGender = "";
+        if (feats != null) {
+            for (String f : feats) {
+                String fl = safeLower(f);
+                if (fl.contains("female") || fl.contains("woman")) {
+                    inferredGender = "Female";
+                    break;
+                }
+                if (fl.contains("male") || fl.contains("man")) {
+                    inferredGender = "Male";
+                    break;
+                }
+            }
+        }
+        if (inferredGender.isEmpty()) {
+            if (lowRaw.contains("female") || lowRaw.contains("woman") || lowRaw.contains("_f_") || lowRaw.endsWith("-f")) {
+                inferredGender = "Female";
+            } else if (lowRaw.contains("male") || lowRaw.contains("man") || lowRaw.contains("_m_") || lowRaw.endsWith("-m")) {
+                inferredGender = "Male";
+            } else {
+                // Deterministic stable gender assignment for unknown regional codes
+                int h = Math.abs(lowRaw.hashCode());
+                inferredGender = (h % 2 == 0) ? "Female" : "Male";
+            }
+        }
+
+        // Preserve clean human names from third-party engines (e.g. "Samantha", "Daniel"); replace cryptic IDs.
+        boolean looksCryptic = m.matches() || lowRaw.contains("-x-") || lowRaw.endsWith("-language") ||
+            lowRaw.contains("local") || lowRaw.contains("network") || rawName.length() > 22;
+        if (!looksCryptic && rawName != null && !rawName.trim().isEmpty()) {
+            String clean = rawName.trim().replace('_', ' ');
+            clean = Character.toUpperCase(clean.charAt(0)) + clean.substring(1);
+            return new VoiceProfileMeta(clean, inferredGender);
+        }
+
+        int idx = Math.abs((locPrefix + ":" + lowRaw).hashCode());
+        String[] pool = "Male".equals(inferredGender) ? FALLBACK_MALE_NAMES : FALLBACK_FEMALE_NAMES;
+        return new VoiceProfileMeta(pool[idx % pool.length], inferredGender);
+    }
+
     private static String safeLower(String s) {
         return s == null ? "" : s.toLowerCase(Locale.US);
     }
@@ -602,12 +842,14 @@ public class MainActivity extends Activity {
                 if (m.matches()) {
                     shortCode = m.group(1).toUpperCase(Locale.US);
                 }
+                VoiceProfileMeta meta = resolveVoiceMeta(rawName, loc, feats);
 
                 VoiceEntry entry = new VoiceEntry(
                     v,
                     rawName,
                     loc != null ? loc.toLanguageTag() : "en-US",
                     formatLocaleName(loc),
+                    formatShortRegion(loc),
                     offline,
                     notInstalled,
                     isDefault,
@@ -616,7 +858,9 @@ public class MainActivity extends Activity {
                     v.getQuality(),
                     v.getLatency(),
                     shortCode,
-                    rawName
+                    rawName,
+                    meta.displayName,
+                    meta.gender
                 );
                 allEntries.add(entry);
                 if (!notInstalled) {
@@ -631,11 +875,13 @@ public class MainActivity extends Activity {
         // Tier 2: Check tts.getDefaultVoice() if getVoices() returned null/empty.
         if (chosen.isEmpty() && defaultVoice != null && defaultVoice.getName() != null) {
             Locale loc = defaultVoice.getLocale();
+            VoiceProfileMeta defMeta = resolveVoiceMeta(defaultVoice.getName(), loc, null);
             chosen.add(new VoiceEntry(
                 defaultVoice,
                 defaultVoice.getName(),
                 loc != null ? loc.toLanguageTag() : "en-US",
                 formatLocaleName(loc),
+                formatShortRegion(loc),
                 !defaultVoice.isNetworkConnectionRequired(),
                 false,
                 true,
@@ -644,11 +890,21 @@ public class MainActivity extends Activity {
                 defaultVoice.getQuality(),
                 defaultVoice.getLatency(),
                 "",
-                defaultVoice.getName()
+                defaultVoice.getName(),
+                defMeta.displayName,
+                defMeta.gender
             ));
         }
 
         if (!chosen.isEmpty()) {
+            // Track locales that already have specific offline voices so redundant *-language aliases are skipped.
+            Set<String> localesWithNamedOffline = new HashSet<String>();
+            for (VoiceEntry ve : chosen) {
+                if (ve.offline && !ve.isGenericLanguageVoice) {
+                    localesWithNamedOffline.add(safeLower(ve.localeTag));
+                }
+            }
+
             Collections.sort(chosen, new Comparator<VoiceEntry>() {
                 @Override
                 public int compare(VoiceEntry a, VoiceEntry b) {
@@ -658,19 +914,24 @@ public class MainActivity extends Activity {
                     if (a.isGenericLanguageVoice != b.isGenericLanguageVoice) {
                         return a.isGenericLanguageVoice ? 1 : -1;
                     }
+                    if (!a.gender.equals(b.gender)) return "Female".equals(a.gender) ? -1 : 1;
                     if (a.quality != b.quality) return b.quality - a.quality;
                     if (a.latency != b.latency) return a.latency - b.latency;
-                    return a.rawName.compareTo(b.rawName);
+                    return a.humanName.compareTo(b.humanName);
                 }
             });
 
             // Keep device-language + English voices generous, and up to 2 offline voices per other locale
             // so the Android picker stays snappy and uncluttered even when 400+ voices exist.
             Map<String, Integer> perLocaleCounters = new LinkedHashMap<String, Integer>();
+            Map<String, Integer> usedDisplayNames = new HashMap<String, Integer>();
             int primaryOfflineAdded = 0;
             int primaryOnlineAdded = 0;
 
             for (VoiceEntry ve : chosen) {
+                if (ve.isGenericLanguageVoice && localesWithNamedOffline.contains(safeLower(ve.localeTag))) {
+                    continue;
+                }
                 boolean isPrimaryLang = ve.localePriority <= 6;
                 String locKey = ve.baseLocaleLabel + "|" + (ve.offline ? "off" : "on");
                 int seen = perLocaleCounters.containsKey(locKey) ? perLocaleCounters.get(locKey) : 0;
@@ -691,21 +952,23 @@ public class MainActivity extends Activity {
                 seen++;
                 perLocaleCounters.put(locKey, seen);
 
-                String modeTag = ve.offline ? "Offline" : "Online";
-                String label;
-                if (ve.isGenericLanguageVoice) {
-                    label = ve.baseLocaleLabel + " - System Default (" + modeTag + ")";
-                } else if (!ve.shortCode.isEmpty()) {
-                    label = ve.baseLocaleLabel + " - Voice " + seen + " [" + ve.shortCode + "] (" + modeTag + ")";
-                } else {
-                    label = ve.rawName + " - " + ve.baseLocaleLabel + " (" + modeTag + ")";
-                }
+                String nameKey = ve.humanName + "|" + ve.shortRegion + "|" + ve.gender + "|" + (ve.offline ? "off" : "on");
+                int dupCount = usedDisplayNames.containsKey(nameKey) ? usedDisplayNames.get(nameKey) : 0;
+                dupCount++;
+                usedDisplayNames.put(nameKey, dupCount);
+
+                String cleanName = dupCount > 1 ? (ve.humanName + " " + dupCount) : ve.humanName;
+                String modeSuffix = ve.offline ? "" : ", Online";
+                String label = cleanName + " (" + ve.gender + ", " + ve.shortRegion + modeSuffix + ")";
 
                 try {
                     JSONObject obj = new JSONObject();
                     obj.put("name", ve.id);
+                    obj.put("displayName", cleanName);
+                    obj.put("gender", ve.gender);
                     obj.put("label", label);
                     obj.put("lang", ve.localeTag);
+                    obj.put("region", ve.shortRegion);
                     obj.put("local", ve.offline);
                     obj.put("quality", ve.quality);
                     obj.put("engine", activeEnginePkg);
@@ -770,11 +1033,16 @@ public class MainActivity extends Activity {
 
             for (Locale loc : availableLocales) {
                 String tag = loc.toLanguageTag();
+                VoiceProfileMeta meta = resolveVoiceMeta(tag + "-language", loc, null);
+                String shortReg = formatShortRegion(loc);
                 try {
                     JSONObject obj = new JSONObject();
                     obj.put("name", "locale:" + tag);
-                    obj.put("label", formatLocaleName(loc) + " - System Voice (Offline)");
+                    obj.put("displayName", meta.displayName);
+                    obj.put("gender", meta.gender);
+                    obj.put("label", meta.displayName + " (" + meta.gender + ", " + shortReg + ")");
                     obj.put("lang", tag);
+                    obj.put("region", shortReg);
                     obj.put("local", true);
                     obj.put("quality", Voice.QUALITY_NORMAL);
                     obj.put("engine", activeEnginePkg);

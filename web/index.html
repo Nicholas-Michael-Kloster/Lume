@@ -190,6 +190,31 @@
     }
     .voice-notice-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .voice-notice button { min-height: 36px; padding: 6px 11px; font-size: 12.5px; }
+    .gender-tabs {
+      display: inline-flex;
+      background: #eae7e2;
+      padding: 2px;
+      border-radius: 9px;
+      min-height: 44px;
+      align-items: center;
+    }
+    .gender-btn {
+      background: transparent;
+      color: var(--fg-muted);
+      border: 1px solid transparent;
+      padding: 6px 11px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      min-height: 38px;
+    }
+    .gender-btn:hover { background: rgba(255, 255, 255, 0.55); }
+    .gender-btn.active {
+      background: #ffffff;
+      color: var(--fg);
+      border-color: #cfcbc3;
+      font-weight: 700;
+    }
     .reader-card {
       flex: 1;
       display: flex;
@@ -366,6 +391,11 @@
         <label class="file-btn" for="bookInput">Open Book</label>
         <input id="bookInput" type="file" accept=".txt,.md,.epub,.html,.htm" />
         <button id="clearBtn" type="button">Clear</button>
+        <div class="gender-tabs" role="group" aria-label="Filter voices by gender">
+          <button id="genderAll" class="gender-btn active" type="button">All</button>
+          <button id="genderFemale" class="gender-btn" type="button">Female</button>
+          <button id="genderMale" class="gender-btn" type="button">Male</button>
+        </div>
       </div>
 
       <div id="voiceNotice" class="voice-notice hidden">
@@ -477,18 +507,33 @@
   };
 
   let eq = { ...PRESETS.zoe_velvet };
-  let pitch = 0.95, rate = 1.0, volume = 1.0, savedVoiceId = '';
+  let pitch = 0.95, rate = 1.0, volume = 1.0, savedVoiceId = '', genderFilter = 'all';
   let chapters = [], chapterIdx = 0, bookKey = '';
   let chunks = [], chunkIdx = 0, playing = false, paused = false, speakGen = 0;
   let voices = [];
+  let appleVoicesCache = [];
   let androidDiag = null;
   let builtinSourceNode = null;
-  let voicePollTimer = null;
 
   const BUILTIN_VOICES = [
-    { name: 'builtin:lume_warm', label: 'Lume Native Warm (Built-in Offline)', baseF0: 218, warmth: 1.0 },
-    { name: 'builtin:lume_crisp', label: 'Lume Native Crisp (Built-in Offline)', baseF0: 158, warmth: 0.7 }
+    { name: 'builtin:lume_warm', label: 'Zoe Built-in (Female, Offline)', gender: 'Female', baseF0: 218, warmth: 1.0 },
+    { name: 'builtin:lume_crisp', label: 'Atlas Built-in (Male, Offline)', gender: 'Male', baseF0: 126, warmth: 0.7 }
   ];
+
+  const FEMALE_NAME_HINTS = /\b(female|woman|ava|aria|claire|clara|charlotte|chloe|elena|eleanor|emma|emily|grace|hannah|helen|iris|isla|jane|jenny|jessica|joanna|julia|karen|kate|kathy|laura|lily|lucia|maya|michelle|moira|natasha|nicole|nora|olivia|priya|ruby|samantha|sara|sarah|serena|sofia|sonia|sophie|susan|tara|tessa|victoria|vivian|zira|zoe)\b/i;
+  const MALE_NAME_HINTS = /\b(male|man|adam|alex|andrew|arjun|arthur|brian|caleb|carlos|charles|chris|connor|dan|daniel|david|diego|dylan|eric|ethan|felix|fred|gabriel|george|guy|henry|hugo|jack|james|javier|john|julian|kenji|liam|lucas|mark|marcus|mateo|michael|nathan|noah|oliver|owen|paul|peter|rafael|ralph|richard|rohan|ryan|thomas|tom|vikram|william|zac)\b/i;
+
+  function inferWebVoiceGender(name) {
+    const s = String(name || '');
+    if (FEMALE_NAME_HINTS.test(s)) return 'Female';
+    if (MALE_NAME_HINTS.test(s)) return 'Male';
+    return 'Female';
+  }
+
+  function matchesGenderFilter(gender) {
+    if (genderFilter === 'all') return true;
+    return String(gender || '').toLowerCase() === genderFilter;
+  }
 
   const $ = id => document.getElementById(id);
   const statusLbl = $('statusLbl'), progFill = $('progFill');
@@ -505,14 +550,35 @@
     if (saved && typeof saved.rate === 'number') rate = saved.rate;
     if (saved && typeof saved.volume === 'number') volume = saved.volume;
     if (saved && typeof saved.voice === 'string') savedVoiceId = saved.voice;
+    if (saved && (saved.genderFilter === 'all' || saved.genderFilter === 'female' || saved.genderFilter === 'male')) {
+      genderFilter = saved.genderFilter;
+    }
   } catch (_) {}
 
   function saveStudioState() {
     try {
       const voice = voiceSel && voiceSel.value ? voiceSel.value : savedVoiceId;
-      localStorage.setItem('lume_studio_state', JSON.stringify({ eq, pitch, rate, volume, voice }));
+      localStorage.setItem('lume_studio_state', JSON.stringify({ eq, pitch, rate, volume, voice, genderFilter }));
     } catch (_) {}
   }
+
+  function syncGenderButtons() {
+    $('genderAll').classList.toggle('active', genderFilter === 'all');
+    $('genderFemale').classList.toggle('active', genderFilter === 'female');
+    $('genderMale').classList.toggle('active', genderFilter === 'male');
+  }
+  function setGenderFilter(mode) {
+    genderFilter = mode;
+    syncGenderButtons();
+    saveStudioState();
+    if (hasAndroidTTS()) applyAndroidVoices(voices, androidDiag);
+    else if (appleVoicesCache.length) renderAppleVoices(appleVoicesCache);
+    else loadVoices(false);
+  }
+  $('genderAll').onclick = () => setGenderFilter('all');
+  $('genderFemale').onclick = () => setGenderFilter('female');
+  $('genderMale').onclick = () => setGenderFilter('male');
+  syncGenderButtons();
 
   // Tabs
   function setTab(mode) {
@@ -532,9 +598,11 @@
   const isBuiltinVoice = id => typeof id === 'string' && id.startsWith('builtin:');
 
   function appendBuiltinVoiceGroup(selectEl) {
+    const filtered = BUILTIN_VOICES.filter(bv => matchesGenderFilter(bv.gender));
+    const list = filtered.length ? filtered : BUILTIN_VOICES;
     const grp = document.createElement('optgroup');
     grp.label = 'Lume Built-in Offline';
-    BUILTIN_VOICES.forEach(bv => {
+    list.forEach(bv => {
       grp.appendChild(new Option(bv.label, bv.name));
     });
     selectEl.appendChild(grp);
@@ -563,17 +631,43 @@
     if (hasAndroidTTS()) {
       const initializing = !!(diag && diag.initializing);
       if (initializing) {
-        voiceNoticeText.textContent = 'Loading Android system voices... Lume built-in offline voice is ready now.';
+        voiceNoticeText.textContent = 'Loading Android system voices... Lume built-in offline voices are ready now.';
       } else {
-        voiceNoticeText.textContent = 'No Android system voices found. Using Lume built-in offline voice, or open TTS Settings to install system packs.';
+        voiceNoticeText.textContent = 'No Android system voices found. Using Lume built-in offline voices, or open TTS Settings to install system packs.';
       }
       openTtsSettingsBtn.classList.remove('hidden');
       voiceNotice.classList.remove('hidden');
     } else {
-      voiceNoticeText.textContent = 'No browser speech voices detected. Using Lume built-in offline voice.';
+      voiceNoticeText.textContent = 'No browser speech voices detected. Using Lume built-in offline voices.';
       openTtsSettingsBtn.classList.add('hidden');
       voiceNotice.classList.remove('hidden');
     }
+  }
+
+  function appendGenderedGroups(items, valueFn, labelFn, isLocalFn, genderFn) {
+    const offF = [], offM = [], onF = [], onM = [];
+    items.forEach((v, idx) => {
+      const g = genderFn(v) === 'Male' ? 'Male' : 'Female';
+      if (!matchesGenderFilter(g)) return;
+      const entry = { val: valueFn(v, idx), lbl: labelFn(v, g) };
+      const local = isLocalFn(v);
+      if (local && g === 'Female') offF.push(entry);
+      else if (local && g === 'Male') offM.push(entry);
+      else if (!local && g === 'Female') onF.push(entry);
+      else onM.push(entry);
+    });
+    const addGroup = (title, list) => {
+      if (!list.length) return;
+      const grp = document.createElement('optgroup');
+      grp.label = title;
+      list.forEach(item => grp.appendChild(new Option(item.lbl, item.val)));
+      voiceSel.appendChild(grp);
+    };
+    addGroup('Female Voices (Offline)', offF);
+    addGroup('Male Voices (Offline)', offM);
+    addGroup('Female Voices (Online)', onF);
+    addGroup('Male Voices (Online)', onM);
+    return offF.length + offM.length + onF.length + onM.length;
   }
 
   function applyAndroidVoices(list, diag) {
@@ -584,31 +678,40 @@
     voiceSel.innerHTML = '';
 
     if (safeList.length > 0) {
-      const offlineList = safeList.filter(v => v.local !== false);
-      const onlineList = safeList.filter(v => v.local === false);
-      if (offlineList.length > 0) {
-        const gOff = document.createElement('optgroup');
-        gOff.label = 'Device Voices (Offline)';
-        offlineList.forEach(v => gOff.appendChild(new Option(v.label || v.name, v.name)));
-        voiceSel.appendChild(gOff);
-      }
-      if (onlineList.length > 0) {
-        const gOn = document.createElement('optgroup');
-        gOn.label = 'Device Voices (Online)';
-        onlineList.forEach(v => gOn.appendChild(new Option(v.label || v.name, v.name)));
-        voiceSel.appendChild(gOn);
-      }
+      const shown = appendGenderedGroups(
+        safeList,
+        v => v.name,
+        (v, g) => v.label || `${v.displayName || v.name} (${g})`,
+        v => v.local !== false,
+        v => v.gender || inferWebVoiceGender(v.label || v.name)
+      );
       appendBuiltinVoiceGroup(voiceSel);
       restoreVoiceSelection(prevSelected);
       updateVoiceNotice(safeList.length, androidDiag);
       if (!playing) {
-        statusLbl.textContent = `${safeList.length} voices ready`;
+        statusLbl.textContent = `${shown} voices ready`;
       }
     } else {
       appendBuiltinVoiceGroup(voiceSel);
       restoreVoiceSelection(prevSelected);
       updateVoiceNotice(0, androidDiag);
     }
+  }
+
+  function renderAppleVoices(list) {
+    const prevSelected = voiceSel.value || '';
+    appleVoicesCache = list;
+    voiceSel.innerHTML = '';
+    appendGenderedGroups(
+      list,
+      v => v.id,
+      (v, g) => `${v.name} (${g}, ${v.lang})`,
+      () => true,
+      v => (v.gender === 'Male' || v.gender === 'Female') ? v.gender : inferWebVoiceGender(v.name)
+    );
+    appendBuiltinVoiceGroup(voiceSel);
+    restoreVoiceSelection(prevSelected);
+    updateVoiceNotice(list.length, null);
   }
 
   function loadVoices(forceNativeRefresh = false) {
@@ -635,7 +738,7 @@
 
     voiceSel.innerHTML = '';
     if (hasAppleTTS() && (!window.speechSynthesis || !speechSynthesis.getVoices().length)) {
-      voiceSel.add(new Option('Apple iOS / macOS Neural Voice', 'default'));
+      voiceSel.add(new Option('Apple Neural Voice (Female)', 'default'));
       appendBuiltinVoiceGroup(voiceSel);
       window.webkit.messageHandlers.lumeNativeTTS.postMessage({ action: 'listVoices' });
       return;
@@ -646,13 +749,16 @@
       const en = all.filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
       voices = en.length ? en : all;
       if (voices.length) {
-        const grp = document.createElement('optgroup');
-        grp.label = 'System Voices';
-        voices.forEach((v, idx) => {
-          const clean = v.name.replace(/ Online$/, '').replace(/ \(Natural\)$/, '');
-          grp.appendChild(new Option(`${clean} (${v.lang})`, String(idx)));
-        });
-        voiceSel.appendChild(grp);
+        appendGenderedGroups(
+          voices,
+          (_, idx) => String(idx),
+          (v, g) => {
+            const clean = v.name.replace(/ Online$/, '').replace(/ \(Natural\)$/, '');
+            return `${clean} (${g}, ${v.lang})`;
+          },
+          v => v.localService !== false,
+          v => inferWebVoiceGender(v.name)
+        );
       }
       appendBuiltinVoiceGroup(voiceSel);
       restoreVoiceSelection(prevSelected);
@@ -668,16 +774,8 @@
   window.__onLumeAndroidVoices = (list, diag) => applyAndroidVoices(list, diag);
   window.onvoiceschanged = () => loadVoices(false);
   window.__onLumeAppleVoices = list => {
-    const prevSelected = voiceSel.value || '';
     if (!Array.isArray(list) || !list.length) return;
-    voiceSel.innerHTML = '';
-    const grp = document.createElement('optgroup');
-    grp.label = 'Apple Voices';
-    list.forEach(v => grp.appendChild(new Option(`${v.name} (${v.lang})`, v.id)));
-    voiceSel.appendChild(grp);
-    appendBuiltinVoiceGroup(voiceSel);
-    restoreVoiceSelection(prevSelected);
-    updateVoiceNotice(list.length, null);
+    renderAppleVoices(list);
   };
 
   $('refreshVoicesBtn').onclick = () => {

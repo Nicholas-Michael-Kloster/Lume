@@ -734,7 +734,10 @@ private:
             std::string disp = v.friendly_name;
             auto dit = disp_names.find(v.short_name);
             if (dit != disp_names.end()) disp = dit->second;
-            std::string lbl = v.is_native ? disp : (disp + " (" + v.locale + ")");
+            std::string gender = v.gender.empty() ? "Female" : v.gender;
+            std::string lbl = v.is_native
+                ? (disp + " (" + gender + ")")
+                : (disp + " (" + gender + ", " + v.locale + ")");
 
             VoiceOption opt{lbl, v.short_name, v.gender, false, ""};
             if (v.short_name == pref_id && !pref_opt) {

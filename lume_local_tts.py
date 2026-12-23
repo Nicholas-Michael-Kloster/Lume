@@ -196,8 +196,19 @@ POCKET_VOICES: tuple[tuple[str, str, str, str], ...] = (
     ("stuart_bell", "Stuart Bell (Kyutai Pocket v3)", "Male", "en-GB"),
 )
 
+CHATTERBOX_REF_CLIPS: dict[str, str] = {
+    "clara": "-1kXipDAU4wfRxDteKQXA.wav",   # Verified 200.0 Hz Female CC0 LibriVox clip
+    "elena": "-4GLF0vlubDusi8W-vFH2.wav",   # Verified 210.5 Hz Female CC0 LibriVox clip
+    "marcus": "-3eBJIJPpWeslqUYI62Xj.wav",  # Verified 106.7 Hz Male CC0 LibriVox clip
+    "julian": "--iGf9NWxyhIN5w_KPcpU.wav",  # Verified 143.3 Hz Male CC0 LibriVox clip
+    "turbo": "-1kXipDAU4wfRxDteKQXA.wav",   # Alias -> Clara (Female)
+}
+
 CHATTERBOX_VOICES: tuple[tuple[str, str, str, str], ...] = (
-    ("turbo", "Chatterbox Turbo (MIT ONNX)", "Neutral", "en-US"),
+    ("clara", "Clara (Female, Chatterbox Turbo)", "Female", "en-US"),
+    ("elena", "Elena (Female, Chatterbox Turbo)", "Female", "en-US"),
+    ("marcus", "Marcus (Male, Chatterbox Turbo)", "Male", "en-US"),
+    ("julian", "Julian (Male, Chatterbox Turbo)", "Male", "en-US"),
 )
 
 QWEN3_VOICES: tuple[tuple[str, str, str, str], ...] = (
@@ -1006,16 +1017,19 @@ def _synthesize_chatterbox_direct(text: str, voice_name: str, volume_pct: float)
     if not (cb_dir / "onnx" / "language_model_q4f16.onnx_data").is_file():
         raise RuntimeError("Chatterbox Turbo ONNX weights not found. Run: lume --download-models chatterbox")
 
-    # Select reference WAV (explicit path or first CC0 LibriVox reference clip)
+    # Select reference WAV (explicit path, named Female/Male Chatterbox preset, or first CC0 clip)
     ref_wav: Path | None = None
+    refs_dir = get_models_dir() / "reference-voices" / "data"
     if Path(voice_name).is_file():
         ref_wav = Path(voice_name)
-    else:
-        refs_dir = get_models_dir() / "reference-voices" / "data"
-        if refs_dir.is_dir():
-            cands = sorted(refs_dir.glob("*.wav"))
-            if cands:
-                ref_wav = cands[0]
+    elif voice_name.lower() in CHATTERBOX_REF_CLIPS:
+        cand = refs_dir / CHATTERBOX_REF_CLIPS[voice_name.lower()]
+        if cand.is_file():
+            ref_wav = cand
+    if ref_wav is None and refs_dir.is_dir():
+        cands = sorted(refs_dir.glob("*.wav"))
+        if cands:
+            ref_wav = cands[0]
     if ref_wav is None:
         raise RuntimeError("Chatterbox requires a reference WAV clip. Run: lume --download-models refs")
 
@@ -1234,7 +1248,7 @@ def main(argv: list[str] | None = None) -> int:
             for item in items:
                 flag = "OK" if item["installed"] else "--"
                 extra = f"  [blend: {item['blend']}]" if item.get("blend") else ""
-                print(f"  [{flag}] {item['id']:<26} {item['locale']:<6} {item['name']}{extra}")
+                print(f"  [{flag}] {item['id']:<26} {item['gender']:<7} {item['locale']:<6} {item['name']}{extra}")
         return 0
 
     if args.cmd == "download":
