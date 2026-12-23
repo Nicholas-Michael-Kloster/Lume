@@ -728,8 +728,13 @@ private:
         std::string pref_id = store_.preferred_voice_id();
 
         std::optional<VoiceOption> pref_opt;
+        std::vector<VoiceOption> local_exclusives;
         std::vector<VoiceOption> natives;
         std::vector<VoiceOption> neurals;
+
+        auto is_local_exclusive_id = [](const std::string& vid) {
+            return vid.rfind("kokoro:local_", 0) == 0;
+        };
 
         for (const auto& v : raw_voices_) {
             std::string gender = v.gender.empty() ? "Female" : v.gender;
@@ -744,7 +749,9 @@ private:
                 : (disp + " (" + gender + ", " + v.locale + ")");
 
             VoiceOption opt{lbl, v.short_name, gender, false, ""};
-            if (v.short_name == pref_id && !pref_opt) {
+            if (is_local_exclusive_id(v.short_name)) {
+                local_exclusives.push_back(std::move(opt));
+            } else if (v.short_name == pref_id && !pref_opt) {
                 pref_opt = opt;
             } else if (v.is_native) {
                 natives.push_back(std::move(opt));
@@ -753,12 +760,14 @@ private:
             }
         }
 
+        // Order: 1. Local custom manifest voices, 2. Preferred voice, 3. User custom presets, 4. Local engines, 5. Cloud voices
+        for (auto& le : local_exclusives) all_voice_opts_.push_back(std::move(le));
         if (pref_opt) all_voice_opts_.push_back(*pref_opt);
-        for (auto& n : natives) all_voice_opts_.push_back(std::move(n));
         if (gender_filter_ != 2) {
             for (const auto& [cname, cprof] : store_.list_custom_profiles()) {
+                std::string title = cprof.display_name.empty() ? cname : cprof.display_name;
                 all_voice_opts_.push_back(VoiceOption{
-                    cname + " (Female, Preset)",
+                    title + " (Female, Preset)",
                     cprof.voice_id,
                     "Female",
                     true,
@@ -766,6 +775,7 @@ private:
                 });
             }
         }
+        for (auto& n : natives) all_voice_opts_.push_back(std::move(n));
         for (auto& n : neurals) all_voice_opts_.push_back(std::move(n));
 
         selected_voice_idx_ = 0;

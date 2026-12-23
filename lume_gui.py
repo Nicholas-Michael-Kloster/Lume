@@ -1267,7 +1267,7 @@ class LumeApp(tk.Tk):
     _ICON_SIZES: tuple[int, ...] = (256, 128, 64, 48, 32, 16)
     _DISPLAY_NAMES = {
         "EmilyNeural": "Helen",
-        "AndrewNeural": "Alex",
+        "en-US-BrianMultilingualNeural": "Brian (ML)",
     }
 
     @classmethod

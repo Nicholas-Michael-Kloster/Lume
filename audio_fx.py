@@ -50,7 +50,7 @@ MALE_SHORTCUTS: dict[str, str] = {
     "ryan":    "en-GB-RyanNeural",
     "william": "en-AU-WilliamNeural",
     "connor":  "en-IE-ConnorNeural",
-    "alex":    "en-US-AndrewNeural",
+    "alex":    "en-US-BrianMultilingualNeural",
     "brian":   "en-US-BrianNeural",
 }
 
@@ -358,7 +358,7 @@ class ProfileStore:
 
     def get_display_names(self) -> dict[str, str]:
         """Return mapping of ShortName or ShortName fragment -> friendly GUI label."""
-        names: dict[str, str] = {"AndrewNeural": "Alex"}
+        names: dict[str, str] = {"en-US-BrianMultilingualNeural": "Brian (ML)"}
         for vid, cfg in self._data.get("female_profiles", {}).items():
             dn = cfg.get("display_name")
             if dn:

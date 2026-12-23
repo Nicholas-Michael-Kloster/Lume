@@ -516,8 +516,8 @@
   let builtinSourceNode = null;
 
   const BUILTIN_VOICES = [
-    { name: 'builtin:lume_warm', label: 'Zoe Built-in (Female, Offline)', gender: 'Female', baseF0: 218, warmth: 1.0 },
-    { name: 'builtin:lume_crisp', label: 'Atlas Built-in (Male, Offline)', gender: 'Male', baseF0: 126, warmth: 0.7 }
+    { name: 'builtin:lume_warm', label: 'Zoe Built-in (Female, Offline)', gender: 'Female', baseF0: 218, warmth: 1.0, formantScale: 1.0 },
+    { name: 'builtin:lume_crisp', label: 'Atlas Built-in (Male, Offline)', gender: 'Male', baseF0: 126, warmth: 0.7, formantScale: 0.94 }
   ];
 
   const FEMALE_NAME_HINTS = /\b(female|woman|ava|aria|claire|clara|charlotte|chloe|elena|eleanor|emma|emily|grace|hannah|helen|iris|isla|jane|jenny|jessica|joanna|julia|karen|kate|kathy|laura|lily|lucia|maya|michelle|moira|natasha|nicole|nora|olivia|priya|ruby|samantha|sara|sarah|serena|sofia|sonia|sophie|susan|tara|tessa|victoria|vivian|zira|zoe)\b/i;
@@ -952,7 +952,8 @@
     };
 
     const r1 = makeRes(), r2 = makeRes(), r3 = makeRes();
-    let f1 = 520, f2 = 1500, f3 = 2600;
+    const fScale = (spec && spec.formantScale) ? spec.formantScale : 1.0;
+    let f1 = 520 * fScale, f2 = 1500 * fScale, f3 = 2600 * fScale;
     let phase = 0, prevG = 0, voiceEnv = 0, hpPrevX = 0, hpPrevY = 0;
     let cursor = Math.floor(0.015 * sr);
 
@@ -963,9 +964,9 @@
       const prosodyF0 = baseF0 * (1.06 - 0.14 * frac);
 
       for (let s = 0; s < len && (cursor + s) < totalSamples; s++) {
-        f1 += 0.006 * (p[0] - f1);
-        f2 += 0.006 * (p[1] - f2);
-        f3 += 0.006 * (p[2] - f3);
+        f1 += 0.006 * (p[0] * fScale - f1);
+        f2 += 0.006 * (p[1] * fScale - f2);
+        f3 += 0.006 * (p[2] * fScale - f3);
         if ((s & 31) === 0) {
           cfgRes(r1, f1, 95);
           cfgRes(r2, f2, 130);

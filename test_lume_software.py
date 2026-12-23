@@ -294,6 +294,13 @@ class LumeSoftwareTests(unittest.TestCase):
         self.assertIn("torch.bfloat16", local_py)
         self.assertIn("max_new_tokens", local_py)
 
+    def test_local_exclusive_privacy_boundary(self):
+        # Machine-local tensors, manifests, and private presets stay strictly outside the public repo
+        self.assertEqual(list(REPO_ROOT.rglob("*.npy")), [])
+        self.assertEqual(list(REPO_ROOT.rglob("local_voices.json")), [])
+        profiles = json.loads((REPO_ROOT / "voice_profiles.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(profiles.get("custom_profiles", {}).keys()), ["zoe_holo", "zoe_noir", "zoe_starlight"])
+
     def test_ubuntu_deb_and_linux_packaging_scripts(self):
         install_sh = REPO_ROOT / "desktop" / "linux" / "install-desktop-shortcut.sh"
         deb_sh = REPO_ROOT / "desktop" / "linux" / "build-deb.sh"

@@ -97,6 +97,96 @@ def get_models_dir() -> Path:
     return Path.home() / ".local" / "share" / "lume" / "models"
 
 
+def get_local_exclusive_manifest_path() -> Path:
+    env = os.environ.get("LUME_LOCAL_VOICES_MANIFEST", "").strip()
+    if env:
+        return Path(env).expanduser()
+    cfg_dir = os.environ.get("LUME_CONFIG_DIR", "").strip()
+    if cfg_dir:
+        return Path(cfg_dir).expanduser() / "local_voices.json"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        return Path(xdg).expanduser() / "lume" / "local_voices.json"
+    return Path.home() / ".config" / "lume" / "local_voices.json"
+
+
+def load_local_exclusive_voices() -> list[dict[str, Any]]:
+    """Load optional machine-local exclusive voices from ~/.config/lume/local_voices.json (never shipped in git)."""
+    p = get_local_exclusive_manifest_path()
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        voices = data.get("voices", []) if isinstance(data, dict) else []
+        return [v for v in voices if isinstance(v, dict) and v.get("id")]
+    except Exception:
+        return []
+
+
+def find_local_exclusive_spec(voice_id: str) -> dict[str, Any] | None:
+    low = voice_id.strip().lower()
+    for item in load_local_exclusive_voices():
+        if str(item.get("id", "")).strip().lower() == low:
+            return item
+        if str(item.get("tensor", "")).strip().lower() == low:
+            return item
+    return None
+
+
+def _apply_pitch_formant_rubberband(
+    samples,
+    sample_rate: int,
+    formant_scale: float = 1.0,
+    pitch_scale: float = 1.0,
+):
+    """Apply clean 2-stage formant + preserved pitch shift via ffmpeg rubberband when requested."""
+    import numpy as np
+
+    f_scale = max(0.75, min(1.35, float(formant_scale)))
+    p_scale = max(0.65, min(1.60, float(pitch_scale)))
+    if abs(f_scale - 1.0) < 0.005 and abs(p_scale - 1.0) < 0.005:
+        return samples
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return samples
+
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size < 64:
+        return arr
+
+    filters: list[str] = []
+    if abs(f_scale - 1.0) >= 0.005:
+        filters.append(f"rubberband=pitch={f_scale:.4f}:formant=shifted:pitchq=quality:transients=smooth")
+    if abs(p_scale - 1.0) >= 0.005:
+        filters.append(f"rubberband=pitch={p_scale:.4f}:formant=preserved:pitchq=quality:transients=smooth")
+
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel", "error",
+                "-f", "f32le",
+                "-ar", str(int(sample_rate)),
+                "-ac", "1",
+                "-i", "pipe:0",
+                "-af", ",".join(filters),
+                "-f", "f32le",
+                "-ar", str(int(sample_rate)),
+                "-ac", "1",
+                "pipe:1",
+            ],
+            input=arr.tobytes(),
+            capture_output=True,
+            timeout=20,
+        )
+        if proc.returncode == 0 and len(proc.stdout) >= 256:
+            return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    except Exception:
+        pass
+    return arr
+
+
 def get_lume_venv_dir() -> Path:
     env = os.environ.get("LUME_TTS_VENV", "").strip()
     if env:
@@ -466,6 +556,20 @@ def list_open_weight_voices(engine: str | None = None) -> list[dict[str, Any]]:
 
     if engine in (None, "", "kokoro"):
         k_ready = status["kokoro"]["installed"]
+        for lv in load_local_exclusive_voices():
+            vid = str(lv.get("id", "")).strip()
+            if not vid.lower().startswith("kokoro:"):
+                continue
+            entries.append({
+                "id": vid,
+                "engine": "kokoro",
+                "name": str(lv.get("display_name") or vid),
+                "gender": str(lv.get("gender") or "Female"),
+                "locale": str(lv.get("locale") or "en-US"),
+                "license": "Local-Exclusive",
+                "installed": k_ready,
+                "local_exclusive": True,
+            })
         for bid, bspec in KOKORO_SIGNATURE_BLENDS.items():
             entries.append({
                 "id": f"kokoro:{bid}",
@@ -823,6 +927,7 @@ def _synthesize_kokoro_inprocess(
     rate_pct: float,
     volume_pct: float,
     *,
+    pitch_hz: float = 0.0,
     reuse_cache: bool = False,
 ) -> bytes:
     import numpy as np
@@ -831,13 +936,24 @@ def _synthesize_kokoro_inprocess(
     if not onnx_p or not voices_p:
         raise RuntimeError("Kokoro-82M weights not found. Run: lume --download-models kokoro")
 
+    excl_dir = get_models_dir() / "kokoro-82m" / "local_exclusive"
+    local_meta = find_local_exclusive_spec(f"kokoro:{spec}") or find_local_exclusive_spec(spec)
+
     recipe = KOKORO_SIGNATURE_BLENDS[spec]["recipe"] if spec in KOKORO_SIGNATURE_BLENDS else spec
-    lang = _kokoro_lang_for_voice(spec)
-    speed = max(0.5, min(2.0, 1.0 + rate_pct / 100.0))
+    lang = str(local_meta.get("lang_code")) if (local_meta and local_meta.get("lang_code")) else _kokoro_lang_for_voice(spec)
+    base_speed = float(local_meta.get("speed_scale", 1.0)) if local_meta else 1.0
+    speed = max(0.5, min(2.0, base_speed * (1.0 + rate_pct / 100.0)))
 
     kokoro = _load_kokoro_model(onnx_p, voices_p, reuse_cache=reuse_cache)
 
     def load_style(name: str):
+        if local_meta and local_meta.get("tensor_path") and name in (spec, str(local_meta.get("tensor", ""))):
+            tp = Path(str(local_meta["tensor_path"])).expanduser()
+            if tp.is_file():
+                return np.load(str(tp)).astype(np.float32)
+        excl_npy = excl_dir / f"{name}.npy"
+        if excl_npy.is_file():
+            return np.load(str(excl_npy)).astype(np.float32)
         if name in kokoro.voices:
             return np.asarray(kokoro.voices[name], dtype=np.float32)
         npy = extra_dir / f"{name}.npy"
@@ -865,6 +981,11 @@ def _synthesize_kokoro_inprocess(
         voice_arg = load_style(recipe)
 
     samples, sr = kokoro.create(text, voice=voice_arg, speed=float(speed), lang=lang)
+    formant_scale = float(local_meta.get("formant_scale", 1.0)) if local_meta else 1.0
+    pitch_scale = float(local_meta.get("pitch_scale", 1.0)) if local_meta else 1.0
+    if abs(pitch_hz) >= 0.5:
+        pitch_scale *= max(0.72, min(1.45, 1.0 + (float(pitch_hz) / 210.0)))
+    samples = _apply_pitch_formant_rubberband(samples, int(sr), formant_scale=formant_scale, pitch_scale=pitch_scale)
     return encode_stereo_44k_wav(samples, int(sr), volume_pct=volume_pct)
 
 
@@ -874,11 +995,14 @@ def _synthesize_kokoro_direct(
     rate_pct: float,
     volume_pct: float,
     *,
+    pitch_hz: float = 0.0,
     reuse_cache: bool = False,
 ) -> bytes:
     """Synthesize via Kokoro-82M ONNX with optional [510,1,256] voice blending."""
     if _has_inprocess_module("kokoro_onnx") and _has_inprocess_module("onnxruntime"):
-        return _synthesize_kokoro_inprocess(text, spec, rate_pct, volume_pct, reuse_cache=reuse_cache)
+        return _synthesize_kokoro_inprocess(
+            text, spec, rate_pct, volume_pct, pitch_hz=pitch_hz, reuse_cache=reuse_cache
+        )
 
     onnx_p, voices_p, extra_dir = resolve_kokoro_paths()
     if not onnx_p or not voices_p:
@@ -896,6 +1020,7 @@ def _synthesize_kokoro_direct(
             "--voice", f"kokoro:{spec}",
             "--text", text,
             "--rate", str(rate_pct),
+            "--pitch", str(pitch_hz),
             "--volume", str(volume_pct),
             "--stdout-wav",
         ],
@@ -1303,17 +1428,17 @@ def synthesize_open_weight_wav(
     reuse_cache: bool = False,
 ) -> bytes:
     """Synthesize 44.1 kHz stereo PCM16 WAV bytes from any open-weight local TTS engine."""
-    del pitch  # pitch shifting is handled downstream in Lume's real-time DSP when requested
     if ":" not in voice_id:
         raise ValueError(f"Expected '<engine>:<voice>' voice ID, got: {voice_id}")
     engine, spec = voice_id.split(":", 1)
     engine = engine.strip().lower()
     spec = spec.strip()
     rate_pct = _parse_offset(rate, 0.0)
+    pitch_hz = _parse_offset(pitch, 0.0)
     vol_pct = _parse_offset(volume, 0.0)
 
     if engine == "kokoro":
-        return _synthesize_kokoro_direct(text, spec, rate_pct, vol_pct, reuse_cache=reuse_cache)
+        return _synthesize_kokoro_direct(text, spec, rate_pct, vol_pct, pitch_hz=pitch_hz, reuse_cache=reuse_cache)
     if engine == "pocket":
         return _synthesize_pocket_direct(text, spec, vol_pct, reuse_cache=reuse_cache)
     if engine == "chatterbox":

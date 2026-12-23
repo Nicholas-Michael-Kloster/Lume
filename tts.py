@@ -484,7 +484,11 @@ async def list_voices() -> list[dict[str, Any]]:
             },
         ])
     try:
-        neural = await _engine.list_voices() if _engine is not None else []
+        raw_neural = await _engine.list_voices() if _engine is not None else []
+        neural = [
+            v for v in raw_neural
+            if "Cartoon" not in (v.get("VoiceTag", {}).get("ContentCategories") or [])
+        ]
     except Exception:
         neural = []
     return special_entries + list(neural)

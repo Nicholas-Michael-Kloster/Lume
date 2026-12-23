@@ -459,17 +459,6 @@
       "tagline": "Deep velvety chest tone balanced with articulate shimmer",
       "measured": {"f0_hz": 186.0, "centroid_hz": 443, "duration_s": 6.70}
     },
-    "en-US-AnaNeural": {
-      "shortcut": "ana",
-      "display_name": "Ana",
-      "pitch": -24,
-      "rate": 6,
-      "volume": 0,
-      "eq": {"warmth": 5.5, "body": -1.0, "mid": -2.5, "presence": -1.5, "air": 0.5},
-      "effect": "zoe_velvet",
-      "tagline": "High-register voice deepened into a mellow, cozy studio tone",
-      "measured": {"f0_hz": 279.1, "centroid_hz": 1140, "duration_s": 7.78}
-    },
     "en-GB-LibbyNeural": {
       "shortcut": "libby",
       "display_name": "Libby",
@@ -491,17 +480,6 @@
       "effect": "zoe_velvet",
       "tagline": "Poised British narrator clarified in the upper-mid presence band",
       "measured": {"f0_hz": 203.4, "centroid_hz": 464, "duration_s": 6.22}
-    },
-    "en-GB-MaisieNeural": {
-      "shortcut": "maisie",
-      "display_name": "Maisie",
-      "pitch": -26,
-      "rate": 2,
-      "volume": 0,
-      "eq": {"warmth": 6.0, "body": -1.2, "mid": -3.0, "presence": -1.5, "air": 0.5},
-      "effect": "zoe_velvet",
-      "tagline": "Bright youthful timbre grounded with deep velvet warmth",
-      "measured": {"f0_hz": 284.0, "centroid_hz": 1090, "duration_s": 7.22}
     },
     "en-AU-NatashaNeural": {
       "shortcut": "natasha",

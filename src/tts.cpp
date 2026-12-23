@@ -401,6 +401,7 @@ public:
                     break;
                 }
             }
+            if (sock >= 0) break;
             ::close(fd);
         }
         ::freeaddrinfo(res);
@@ -1236,6 +1237,29 @@ std::vector<VoiceInfo> list_available_voices() {
         out.push_back(std::move(vi));
     };
 
+    // Optional machine-local exclusive voices from ~/.config/lume/local_voices.json (stays local only)
+    {
+        std::error_code lec;
+        auto local_manifest = get_user_config_dir() / "local_voices.json";
+        if (std::filesystem::is_regular_file(local_manifest, lec)) {
+            try {
+                std::ifstream ifs(local_manifest, std::ios::binary);
+                std::ostringstream oss;
+                oss << ifs.rdbuf();
+                JsonValue doc = JsonValue::parse(oss.str());
+                for (const auto& item : doc.get("voices").as_array()) {
+                    std::string vid = item.get("id").as_string("");
+                    if (vid.empty()) continue;
+                    std::string dn = item.get("display_name").as_string(vid);
+                    std::string gen = item.get("gender").as_string("Female");
+                    std::string loc = item.get("locale").as_string("en-US");
+                    push_unique({vid, dn, gen, loc, true});
+                }
+            } catch (...) {
+            }
+        }
+    }
+
     // Core Zoe 3D & offline native voices
     push_unique({"ZoeNatasha-3D", "Zoe x Natasha (Native 3D Fusion)", "Female", "en-AU", true});
     push_unique({"ZoeNative-3D", "Zoe Native (C++20 44.1kHz 3D)", "Female", "en-US", true});
@@ -1347,11 +1371,15 @@ std::vector<VoiceInfo> list_available_voices() {
         std::string friendly = prof.display_name.empty() ? vid : prof.display_name;
         push_unique(VoiceInfo{vid, friendly, "Female", loc, false});
     }
-    const std::array<std::pair<const char*, const char*>, 6> kMales{{
-        {"en-US-AndrewNeural", "Alex"},
+    const std::array<std::pair<const char*, const char*>, 10> kMales{{
+        {"en-US-BrianMultilingualNeural", "Brian (ML)"},
         {"en-US-BrianNeural", "Brian"},
+        {"en-US-ChristopherNeural", "Christopher"},
+        {"en-US-EricNeural", "Eric"},
         {"en-US-GuyNeural", "Guy"},
+        {"en-US-SteffanNeural", "Steffan"},
         {"en-GB-RyanNeural", "Ryan"},
+        {"en-GB-OliverNeural", "Oliver"},
         {"en-AU-WilliamNeural", "William"},
         {"en-IE-ConnorNeural", "Connor"},
     }};

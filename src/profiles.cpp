@@ -68,8 +68,13 @@ const std::map<std::string, std::string>& male_shortcuts() {
         {"ryan", "en-GB-RyanNeural"},
         {"william", "en-AU-WilliamNeural"},
         {"connor", "en-IE-ConnorNeural"},
-        {"alex", "en-US-AndrewNeural"},
+        {"alex", "en-US-BrianMultilingualNeural"},
         {"brian", "en-US-BrianNeural"},
+        {"brian-ml", "en-US-BrianMultilingualNeural"},
+        {"christopher", "en-US-ChristopherNeural"},
+        {"eric", "en-US-EricNeural"},
+        {"steffan", "en-US-SteffanNeural"},
+        {"oliver", "en-GB-OliverNeural"},
     };
     return kMale;
 }
@@ -578,6 +583,23 @@ std::map<std::string, std::string> ProfileStore::get_voice_shortcuts() const {
             shortcuts[sc] = vid;
         }
     }
+    {
+        std::error_code lec;
+        auto local_manifest = get_user_config_dir() / "local_voices.json";
+        if (std::filesystem::is_regular_file(local_manifest, lec)) {
+            try {
+                JsonValue doc = JsonValue::parse(read_file_utf8(local_manifest));
+                for (const auto& item : doc.get("voices").as_array()) {
+                    std::string sc = to_lower(item.get("shortcut").as_string(""));
+                    std::string vid = item.get("id").as_string("");
+                    if (!sc.empty() && !vid.empty()) {
+                        shortcuts[sc] = vid;
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
     if (shortcuts.find("zoe") == shortcuts.end()) {
         shortcuts["zoe"] = preferred_voice_id();
     }
@@ -588,13 +610,33 @@ std::map<std::string, std::string> ProfileStore::get_voice_shortcuts() const {
 }
 
 std::map<std::string, std::string> ProfileStore::get_display_names() const {
-    std::map<std::string, std::string> names{{"AndrewNeural", "Alex"}};
+    std::map<std::string, std::string> names{
+        {"en-US-BrianMultilingualNeural", "Brian (ML)"},
+        {"en-US-ChristopherNeural", "Christopher"},
+    };
     for (const auto& [vid, cfg] : merged_.get("female_profiles").as_object()) {
         std::string dn = cfg.get("display_name").as_string("");
         if (!dn.empty()) {
             names[vid] = dn;
             if (vid == "en-IE-EmilyNeural") {
                 names["EmilyNeural"] = dn;
+            }
+        }
+    }
+    {
+        std::error_code lec;
+        auto local_manifest = get_user_config_dir() / "local_voices.json";
+        if (std::filesystem::is_regular_file(local_manifest, lec)) {
+            try {
+                JsonValue doc = JsonValue::parse(read_file_utf8(local_manifest));
+                for (const auto& item : doc.get("voices").as_array()) {
+                    std::string vid = item.get("id").as_string("");
+                    std::string dn = item.get("display_name").as_string("");
+                    if (!vid.empty() && !dn.empty()) {
+                        names[vid] = dn;
+                    }
+                }
+            } catch (...) {
             }
         }
     }
@@ -622,6 +664,24 @@ VoiceProfile ProfileStore::get_voice_profile(const std::string& voice_id, bool t
     const auto& ov = merged_.get("voice_overrides");
     bool is_tuned = fem.contains(voice_id) || ov.contains(voice_id);
     JsonValue base = fem.contains(voice_id) ? fem.get(voice_id) : JsonValue(JsonValue::Object{});
+    if (!fem.contains(voice_id)) {
+        // Also inspect optional machine-local exclusive voices manifest (~/.config/lume/local_voices.json)
+        std::error_code lec;
+        auto local_manifest = get_user_config_dir() / "local_voices.json";
+        if (std::filesystem::is_regular_file(local_manifest, lec)) {
+            try {
+                JsonValue doc = JsonValue::parse(read_file_utf8(local_manifest));
+                for (const auto& item : doc.get("voices").as_array()) {
+                    if (item.get("id").as_string("") == voice_id) {
+                        base = item;
+                        is_tuned = true;
+                        break;
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
     if (ov.contains(voice_id) && ov.get(voice_id).is_object()) {
         base = deep_merge_json(base, ov.get(voice_id));
     }
