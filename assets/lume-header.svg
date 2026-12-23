@@ -1,117 +1,88 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 268" width="920" height="268" role="img" aria-label="Lume 2.0 - Books, Spoken With Warmth">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 196" width="920" height="196" role="img" aria-label="Lume 2.0 - Native C++20 and CUDA Voice Reader and Equalizer">
   <defs>
-    <linearGradient id="paperStock" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="lumeBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="55%" stop-color="#FAF9F6"/>
-      <stop offset="100%" stop-color="#F3EFE9"/>
+      <stop offset="60%" stop-color="#FAF9F7"/>
+      <stop offset="100%" stop-color="#F3F0EB"/>
     </linearGradient>
-    <radialGradient id="rubyPaperGlow" cx="76%" cy="52%" r="42%">
-      <stop offset="0%" stop-color="#E34560" stop-opacity="0.11"/>
-      <stop offset="65%" stop-color="#E34560" stop-opacity="0.03"/>
-      <stop offset="100%" stop-color="#FAF9F6" stop-opacity="0"/>
+    <radialGradient id="lumeRubyAura" cx="15%" cy="50%" r="34%">
+      <stop offset="0%" stop-color="#E34560" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="curveWash" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#E34560" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#E34560" stop-opacity="0.0"/>
-    </linearGradient>
-    <linearGradient id="gTop" gradientUnits="userSpaceOnUse" x1="24" y1="10" x2="76" y2="18">
+    <linearGradient id="gTopBevel" gradientUnits="userSpaceOnUse" x1="24" y1="10" x2="76" y2="18">
       <stop offset="0%" stop-color="#F35670"/>
       <stop offset="100%" stop-color="#E63956"/>
     </linearGradient>
-    <linearGradient id="gRight" gradientUnits="userSpaceOnUse" x1="76" y1="10" x2="95" y2="35">
+    <linearGradient id="gRightWing" gradientUnits="userSpaceOnUse" x1="76" y1="10" x2="95" y2="35">
       <stop offset="0%" stop-color="#DF3350"/>
       <stop offset="100%" stop-color="#B81D38"/>
     </linearGradient>
-    <linearGradient id="gCrown" gradientUnits="userSpaceOnUse" x1="50" y1="18" x2="50" y2="35">
+    <linearGradient id="gCrownCenter" gradientUnits="userSpaceOnUse" x1="50" y1="18" x2="50" y2="35">
       <stop offset="0%" stop-color="#FBC0CC"/>
       <stop offset="100%" stop-color="#F58EA3"/>
     </linearGradient>
-    <clipPath id="coverClip">
-      <rect x="2" y="2" width="916" height="264" rx="18"/>
+    <linearGradient id="gOuterPavL" gradientUnits="userSpaceOnUse" x1="10" y1="35" x2="50" y2="92">
+      <stop offset="0%" stop-color="#EA4462"/>
+      <stop offset="100%" stop-color="#B91E3C"/>
+    </linearGradient>
+    <linearGradient id="gOuterPavR" gradientUnits="userSpaceOnUse" x1="90" y1="35" x2="50" y2="92">
+      <stop offset="0%" stop-color="#F05370"/>
+      <stop offset="100%" stop-color="#C32341"/>
+    </linearGradient>
+    <linearGradient id="gInnerPavL" gradientUnits="userSpaceOnUse" x1="30" y1="35" x2="50" y2="77">
+      <stop offset="0%" stop-color="#F79CAD"/>
+      <stop offset="100%" stop-color="#E35874"/>
+    </linearGradient>
+    <linearGradient id="gInnerPavR" gradientUnits="userSpaceOnUse" x1="68" y1="35" x2="50" y2="77">
+      <stop offset="0%" stop-color="#ED738C"/>
+      <stop offset="100%" stop-color="#D63E5B"/>
+    </linearGradient>
+    <clipPath id="lumeClip">
+      <rect x="2" y="2" width="916" height="192" rx="18"/>
     </clipPath>
   </defs>
 
-  <g clip-path="url(#coverClip)">
-    <!-- Uncoated Warm Paper Stock -->
-    <rect width="920" height="268" fill="url(#paperStock)"/>
-    <rect width="920" height="268" fill="url(#rubyPaperGlow)"/>
+  <g clip-path="url(#lumeClip)">
+    <rect width="920" height="196" fill="url(#lumeBg)"/>
+    <rect width="920" height="196" fill="url(#lumeRubyAura)"/>
 
-    <!-- Fine Swiss Brochure Grid Hairlines -->
-    <line x1="40" y1="48" x2="880" y2="48" stroke="#E4E0D8" stroke-width="1"/>
-    <line x1="40" y1="226" x2="880" y2="226" stroke="#E4E0D8" stroke-width="1"/>
-    <line x1="528" y1="48" x2="528" y2="226" stroke="#EAE6DF" stroke-width="1"/>
+    <!-- Hairline divider -->
+    <line x1="214" y1="34" x2="214" y2="162" stroke="#E2DFD9" stroke-width="1"/>
 
-    <!-- Top Brochure Folio Rail -->
-    <g transform="translate(42,27) scale(0.22) translate(-5,-10)">
-      <path d="M24,10 L76,10 L69,18 L31,18 Z" fill="url(#gTop)"/>
+    <!-- Faceted Ruby GEM -->
+    <g transform="translate(118,100) scale(1.42) translate(-50,-51)">
+      <path d="M24,10 L76,10 L69,18 L31,18 Z" fill="url(#gTopBevel)"/>
       <path d="M24,10 L31,18 L19,35 L5,35 Z" fill="#EB4561"/>
-      <path d="M76,10 L95,35 L81,35 L69,18 Z" fill="url(#gRight)"/>
+      <path d="M76,10 L95,35 L81,35 L69,18 Z" fill="url(#gRightWing)"/>
       <path d="M31,18 L50,35 L19,35 Z" fill="#F3879D"/>
-      <path d="M31,18 L69,18 L50,35 Z" fill="url(#gCrown)"/>
+      <path d="M31,18 L69,18 L50,35 Z" fill="url(#gCrownCenter)"/>
       <path d="M69,18 L81,35 L50,35 Z" fill="#EA637E"/>
-      <path d="M5,35 L19,35 L50,77 L50,92 Z" fill="#D2314F"/>
-      <path d="M81,35 L95,35 L50,92 L50,77 Z" fill="#DA3B59"/>
-      <path d="M19,35 L50,35 L50,77 Z" fill="#F07B92"/>
-      <path d="M50,35 L81,35 L50,77 Z" fill="#E15873"/>
-    </g>
-    <text x="68" y="34" font-family="'Ubuntu Sans', 'Inter', -apple-system, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.6" fill="#1E1E20">LUME 2.0</text>
-    <text x="144" y="34" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="10.5" letter-spacing="0.8" fill="#8C8A90">/  VOICE &amp; BOOK INSTRUMENT</text>
-    <text x="880" y="34" text-anchor="end" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="10.5" letter-spacing="0.8" fill="#8C8A90">FOLIO NO. 02  ·  C++20 / CUDA</text>
-
-    <!-- Left Editorial Display Headline (Generous Negative Space) -->
-    <text x="42" y="104" font-family="'Ubuntu Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.8" fill="#1E1E20">Books, spoken</text>
-    <text x="42" y="146" font-family="'Ubuntu Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="36" font-weight="700" letter-spacing="-0.8" fill="#1E1E20">with <tspan fill="#E34560">living warmth.</tspan></text>
-
-    <text x="44" y="182" font-family="'Ubuntu Sans', 'Inter', -apple-system, sans-serif" font-size="14" fill="#5C5B61">Open any book. Hear the first line in under half a second.</text>
-    <text x="44" y="203" font-family="'Ubuntu Sans', 'Inter', -apple-system, sans-serif" font-size="14" fill="#5C5B61">Sculpt a five-band acoustic curve while the voice is speaking.</text>
-
-    <!-- Right Artistic Novelty Plate: Fanned Book Pages Morphing Into Concentric Acoustic Rings & 5-Band Curve -->
-    <g transform="translate(528, 48)">
-      <!-- Delicate Acoustic Moire Rings (inspired by Rockport Brochure Plate 06) -->
-      <circle cx="118" cy="134" r="38" fill="none" stroke="#E34560" stroke-opacity="0.16" stroke-width="1"/>
-      <circle cx="118" cy="134" r="62" fill="none" stroke="#E34560" stroke-opacity="0.14" stroke-width="1"/>
-      <circle cx="118" cy="134" r="88" fill="none" stroke="#E34560" stroke-opacity="0.11" stroke-width="1"/>
-      <circle cx="118" cy="134" r="116" fill="none" stroke="#E34560" stroke-opacity="0.08" stroke-width="1"/>
-      <circle cx="222" cy="86" r="54" fill="none" stroke="#1E1E20" stroke-opacity="0.06" stroke-width="1"/>
-      <circle cx="222" cy="86" r="82" fill="none" stroke="#1E1E20" stroke-opacity="0.05" stroke-width="1"/>
-
-      <!-- Architectural Fanned Book Leaves radiating from spine (64, 146) -->
-      <g stroke-linecap="round">
-        <line x1="64" y1="146" x2="26" y2="92" stroke="#1E1E20" stroke-opacity="0.24" stroke-width="1.4"/>
-        <line x1="64" y1="146" x2="36" y2="76" stroke="#1E1E20" stroke-opacity="0.30" stroke-width="1.4"/>
-        <line x1="64" y1="146" x2="50" y2="62" stroke="#1E1E20" stroke-opacity="0.38" stroke-width="1.4"/>
-        <line x1="64" y1="146" x2="66" y2="54" stroke="#1E1E20" stroke-opacity="0.46" stroke-width="1.5"/>
-        <line x1="64" y1="146" x2="84" y2="52" stroke="#E34560" stroke-opacity="0.85" stroke-width="2.0"/>
-        <line x1="64" y1="146" x2="102" y2="58" stroke="#1E1E20" stroke-opacity="0.42" stroke-width="1.4"/>
-        <line x1="64" y1="146" x2="118" y2="68" stroke="#1E1E20" stroke-opacity="0.32" stroke-width="1.4"/>
-        <line x1="64" y1="146" x2="132" y2="84" stroke="#1E1E20" stroke-opacity="0.22" stroke-width="1.3"/>
-      </g>
-      <!-- Minimal Book Spine Arc -->
-      <path d="M52,148 Q64,156 76,148" fill="none" stroke="#1E1E20" stroke-width="2.2" stroke-linecap="round"/>
-
-      <!-- 5-Band Parametric Acoustic Curve Emerging From the Open Page -->
-      <line x1="126" y1="94" x2="334" y2="94" stroke="#DFDBD3" stroke-width="1" stroke-dasharray="2,3"/>
-      <path d="M126,94 C156,74 172,72 178,76 C202,90 212,106 230,104 C250,102 264,84 282,78 C302,71 318,66 334,64 L334,94 Z" fill="url(#curveWash)"/>
-      <path d="M126,84 C152,72 166,72 178,76 C202,85 212,106 230,104 C250,102 264,84 282,78 C302,71 318,66 334,64" fill="none" stroke="#E34560" stroke-width="2.4" stroke-linecap="round"/>
-
-      <!-- 5 Crisp White-Core Ruby Frequency Nodes -->
-      <circle cx="126" cy="84" r="4.5" fill="#FFFFFF" stroke="#E34560" stroke-width="2"/>
-      <circle cx="178" cy="76" r="4.5" fill="#FFFFFF" stroke="#E34560" stroke-width="2"/>
-      <circle cx="230" cy="104" r="4.5" fill="#FFFFFF" stroke="#E34560" stroke-width="2"/>
-      <circle cx="282" cy="78" r="4.5" fill="#FFFFFF" stroke="#E34560" stroke-width="2"/>
-      <circle cx="334" cy="64" r="4.5" fill="#FFFFFF" stroke="#E34560" stroke-width="2"/>
-
-      <!-- Quiet Monospace Frequency Axis -->
-      <text x="126" y="132" text-anchor="middle" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="9.5" fill="#8C8A90">120Hz</text>
-      <text x="178" y="132" text-anchor="middle" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="9.5" fill="#8C8A90">350Hz</text>
-      <text x="230" y="132" text-anchor="middle" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="9.5" fill="#8C8A90">1.2k</text>
-      <text x="282" y="132" text-anchor="middle" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="9.5" fill="#8C8A90">3.2k</text>
-      <text x="334" y="132" text-anchor="middle" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="9.5" fill="#E34560">9kHz</text>
+      <path d="M5,35 L19,35 L50,77 L50,92 Z" fill="url(#gOuterPavL)"/>
+      <path d="M81,35 L95,35 L50,92 L50,77 Z" fill="url(#gOuterPavR)"/>
+      <path d="M19,35 L50,35 L50,77 Z" fill="url(#gInnerPavL)"/>
+      <path d="M50,35 L81,35 L50,77 Z" fill="url(#gInnerPavR)"/>
+      <path fill="none" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="1.2" stroke-linejoin="round"
+            d="M24,10 L76,10 L95,35 L50,92 L5,35 Z M5,35 L95,35 M31,18 L69,18 L81,35 L50,77 L19,35 Z M50,35 L50,77"/>
+      <path fill="none" stroke="#3B242E" stroke-width="2.7" stroke-linecap="round"
+            d="M37.8,29.4 Q41.5,23.2 45.2,29.4 M54.8,29.4 Q58.5,23.2 62.2,29.4 M46.9,31.8 Q50.0,36.2 53.1,31.8"/>
     </g>
 
-    <!-- Bottom Colophon Strip (keeps "Lume 2.0" present for deterministic SVG suite verification) -->
-    <text x="42" y="248" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="10.5" fill="#7A7880">Lume 2.0  ·  24 Voices  ·  0.4s Startup  ·  5-Band Live EQ</text>
-    <text x="880" y="248" text-anchor="end" font-family="'Ubuntu Sans Mono', ui-monospace, monospace" font-size="10.5" fill="#7A7880">UBUNTU  ·  LINUX  ·  WINDOWS  ·  MACOS  ·  ANDROID  ·  IOS</text>
+    <!-- Clean Editorial Typography -->
+    <text x="248" y="68" font-family="'Ubuntu Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.4" fill="#1E1E20">Lume 2.0</text>
+    <text x="250" y="99" font-family="'Ubuntu Sans', 'Inter', -apple-system, sans-serif" font-size="15" fill="#4A4950">Native C++20 &amp; CUDA Voice Reader and Real-Time 5-Band Equalizer</text>
+    <text x="250" y="123" font-family="'Ubuntu Sans', 'Inter', -apple-system, sans-serif" font-size="13" fill="#7A7980">24+ Calibrated Voices  ·  OPF-Ordered EPUB &amp; PDF  ·  44.1 kHz PortAudio DSP</text>
+
+    <!-- Quiet Light Stone Feature Pills -->
+    <g transform="translate(248,141)">
+      <rect x="0" y="0" width="144" height="27" rx="13.5" fill="#FFFFFF" stroke="#DDD9D2" stroke-width="1.2"/>
+      <text x="72" y="17.5" text-anchor="middle" font-family="'Ubuntu Sans', ui-sans-serif, sans-serif" font-size="11.5" font-weight="600" fill="#E34560">C++20 + CUDA/AVX2</text>
+
+      <rect x="154" y="0" width="140" height="27" rx="13.5" fill="#FFFFFF" stroke="#DDD9D2" stroke-width="1.2"/>
+      <text x="224" y="17.5" text-anchor="middle" font-family="'Ubuntu Sans', ui-sans-serif, sans-serif" font-size="11.5" font-weight="600" fill="#323136">Real-Time 5-Band EQ</text>
+
+      <rect x="304" y="0" width="150" height="27" rx="13.5" fill="#FFFFFF" stroke="#DDD9D2" stroke-width="1.2"/>
+      <text x="379" y="17.5" text-anchor="middle" font-family="'Ubuntu Sans', ui-sans-serif, sans-serif" font-size="11.5" font-weight="600" fill="#323136">Desktop, Mobile &amp; CLI</text>
+    </g>
   </g>
-  <rect x="2" y="2" width="916" height="264" rx="18" fill="none" stroke="#DDD8D0" stroke-width="1.5"/>
+  <rect x="2" y="2" width="916" height="192" rx="18" fill="none" stroke="#DDD9D2" stroke-width="1.5"/>
 </svg>
