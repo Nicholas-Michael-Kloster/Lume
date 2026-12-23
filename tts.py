@@ -9,13 +9,17 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 import wave
 from pathlib import Path
 from typing import Any
 
-import edge_tts as _engine
+try:
+    import edge_tts as _engine
+except ImportError:
+    _engine = None  # type: ignore[assignment]
 
-NATIVE_VOICE_IDS: tuple[str, ...] = ("ZoeNatasha-3D", "ZoeNative-3D", "ZoeNative-Mono")
+NATIVE_VOICE_IDS: tuple[str, ...] = ("ZoeNatasha-3D", "ZoeNative-3D", "ZoeNative-Mono", "KokoroLocal-3D")
 _ZOE_VOICE_MOD = None
 _ZOE_VOICE_CHECKED = False
 
@@ -307,6 +311,29 @@ def _write_audio_output(audio_bytes: bytes, path: str) -> None:
     out.write_bytes(audio_bytes)
 
 
+def _synthesize_via_kokoro_8766(text: str) -> bytes | None:
+    """Synthesize WAV bytes via local loopback Kokoro-82M / Zoe-Voice Studio (:8766) when active."""
+    import json
+
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8766/api/perform",
+            data=json.dumps({"text": text, "spatial_3d": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            doc = json.loads(resp.read().decode("utf-8"))
+        audio_url = doc.get("audio_url")
+        if not audio_url:
+            return None
+        with urllib.request.urlopen(f"http://127.0.0.1:8766{audio_url}", timeout=4.0) as aresp:
+            data = aresp.read()
+        return data if data.startswith(b"RIFF") else None
+    except Exception:
+        return None
+
+
 def Communicate(
     text: str,
     voice: str = "ZoeNatasha-3D",
@@ -319,8 +346,9 @@ def Communicate(
     """Create a Communicate instance for Zoe x Natasha Fusion, Zoe Native App voice, or neural voice."""
     if voice == "ZoeNatasha-3D":
         return _ZoeNatashaFusionCommunicate(text, rate=rate, volume=volume, pitch=pitch)
-    if voice in ("ZoeNative-3D", "ZoeNative-Mono"):
-        return _NativeZoeCommunicate(text, voice, rate=rate, volume=volume, pitch=pitch)
+    if voice in ("ZoeNative-3D", "ZoeNative-Mono") or _engine is None:
+        eff_v = voice if voice in ("ZoeNative-3D", "ZoeNative-Mono") else "ZoeNative-3D"
+        return _NativeZoeCommunicate(text, eff_v, rate=rate, volume=volume, pitch=pitch)
     return _engine.Communicate(text, voice, rate=rate, volume=volume, pitch=pitch, **kwargs)
 
 
@@ -332,13 +360,28 @@ async def synthesize_chunk_bytes(
     pitch: str = "+0Hz",
     volume: str = "+0%",
 ) -> bytes:
-    """Synthesize a compact sentence chunk into raw MP3/WAV bytes for pipelined prefetch."""
-    comm = Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
-    buf = bytearray()
-    async for seg in comm.stream():
-        if seg["type"] == "audio":
-            buf.extend(seg["data"])
-    return bytes(buf)
+    """Synthesize a compact sentence chunk into raw MP3/WAV bytes with offline failover."""
+    if voice == "KokoroLocal-3D":
+        kokoro = await asyncio.to_thread(_synthesize_via_kokoro_8766, text)
+        if kokoro:
+            return kokoro
+    try:
+        comm = Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
+        buf = bytearray()
+        async for seg in comm.stream():
+            if seg["type"] == "audio":
+                buf.extend(seg["data"])
+        if buf:
+            return bytes(buf)
+    except Exception:
+        pass
+    kokoro_fb = await asyncio.to_thread(_synthesize_via_kokoro_8766, text)
+    if kokoro_fb:
+        return kokoro_fb
+    if has_native_zoe_voice():
+        fb = _NativeZoeCommunicate(text, "ZoeNative-3D", rate=rate, volume=volume, pitch=pitch)
+        return await asyncio.to_thread(fb._render_wav_sync)
+    return b""
 
 
 async def list_voices() -> list[dict[str, Any]]:

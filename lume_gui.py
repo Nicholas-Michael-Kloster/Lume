@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import random
 import re
 import subprocess
@@ -13,7 +14,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
-from typing import Any
+from typing import Any, Callable
 
 import audio_fx
 import tts as _tts
@@ -768,6 +769,7 @@ class StudioPanel(tk.Frame):
         self._updating_ui = False
         self._audition_idx = 0
         self._current_audition_line = AUDITION_LINES[0]
+        self._preview_ui_queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
 
         self._preview_worker = TTSWorker(
             on_chunk=lambda *_a: None,
@@ -776,7 +778,17 @@ class StudioPanel(tk.Frame):
         )
 
         self._build_ui()
+        self._poll_preview_queue()
         self.sync_voice(initial_voice_id, initial_voice_label, initial_state)
+
+    def _poll_preview_queue(self) -> None:
+        try:
+            while True:
+                fn = self._preview_ui_queue.get_nowait()
+                fn()
+        except queue.Empty:
+            pass
+        self.after(35, self._poll_preview_queue)
 
     def stop_preview(self) -> None:
         self._preview_worker.stop()
@@ -1155,10 +1167,10 @@ class StudioPanel(tk.Frame):
         self._preview_worker.play_song("zoe", filtergraph=fg)
 
     def _on_preview_done(self) -> None:
-        self.after(0, lambda: self._preview_status.config(text="Ready"))
+        self._preview_ui_queue.put(lambda: self._preview_status.config(text="Ready"))
 
     def _on_preview_error(self, msg: str) -> None:
-        self.after(0, lambda: self._preview_status.config(text=f"Error: {msg}"))
+        self._preview_ui_queue.put(lambda: self._preview_status.config(text=f"Error: {msg}"))
 
     def _save_for_voice(self) -> None:
         st = self.current_state()
@@ -1302,6 +1314,10 @@ class LumeApp(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_app_close)
 
         self._store = audio_fx.ProfileStore()
+        self._ui_queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._has_user_text = False
+        self._paused_offset: int | None = None
+        self._last_chunk_start = 0
         self._playing = False
         self._reading_selection = False
         self._voices: list[dict[str, Any]] = []
@@ -1335,7 +1351,20 @@ class LumeApp(tk.Tk):
 
         self._build_ui()
         self._bind_shortcuts()
+        self._poll_ui_queue()
         self._load_voices()
+
+    def _enqueue_ui(self, fn) -> None:
+        self._ui_queue.put(fn)
+
+    def _poll_ui_queue(self) -> None:
+        try:
+            while True:
+                fn = self._ui_queue.get_nowait()
+                fn()
+        except queue.Empty:
+            pass
+        self.after(30, self._poll_ui_queue)
 
     def _configure_style(self) -> None:
         style = ttk.Style(self)
@@ -1533,6 +1562,7 @@ class LumeApp(tk.Tk):
         self._text.pack(side="left", fill="both", expand=True)
         self._text.insert("1.0", PLACEHOLDER)
         self._text.bind("<FocusIn>", self._clear_placeholder)
+        self._text.bind("<KeyPress>", self._clear_placeholder)
 
         scrollbar.config(command=self._text.yview)
         scrollbar.pack(side="right", fill="y")
@@ -1666,6 +1696,9 @@ class LumeApp(tk.Tk):
 
     def _load_chapter(self, idx: int) -> None:
         _title, text = self._book_chapters[idx]
+        self._has_user_text = True
+        self._paused_offset = None
+        self._last_chunk_start = 0
         self._text.config(state="normal")
         self._text.tag_remove("speaking", "1.0", "end")
         self._text.delete("1.0", "end")
@@ -1740,7 +1773,7 @@ class LumeApp(tk.Tk):
                     return
                 self._voices = voices
                 self._rebuild_voice_list(voices)
-            self.after(0, _on_main)
+            self._enqueue_ui(_on_main)
 
         self._worker.load_voices(callback)
 
@@ -1857,13 +1890,14 @@ class LumeApp(tk.Tk):
         if self._playing:
             self._worker.stop()
             self._playing = False
-            self._play_btn.config(text="▶  Play", bg=ACCENT)
-            self._status("Paused")
+            self._paused_offset = self._last_chunk_start
+            self._play_btn.config(text="▶  Resume", bg=ACCENT)
+            self._status("Paused (press Resume to continue)")
             return
 
         self._studio_panel.stop_preview()
 
-        # Read highlighted selection if active; otherwise read full editor text
+        # Read highlighted selection if active; resume from paused offset if paused; else read full editor text
         base_offset = 0
         self._reading_selection = False
         if self._text.tag_ranges("sel"):
@@ -1872,14 +1906,25 @@ class LumeApp(tk.Tk):
                 text = sel_text
                 base_offset = len(self._text.get("1.0", "sel.first"))
                 self._reading_selection = True
+                self._paused_offset = None
             else:
                 text = self._text.get("1.0", "end-1c")
+        elif self._paused_offset is not None:
+            full_text = self._text.get("1.0", "end-1c")
+            off = max(0, min(self._paused_offset, len(full_text)))
+            text = full_text[off:]
+            base_offset = off
+            self._paused_offset = None
+            if not text.strip():
+                text = full_text
+                base_offset = 0
         else:
             text = self._text.get("1.0", "end-1c")
 
-        if not text.strip() or text.strip() == PLACEHOLDER:
+        if not text.strip() or (not self._has_user_text and text.strip() == PLACEHOLDER):
             messagebox.showwarning("Lume", "Paste text or open a book first.")
             return
+        self._has_user_text = True
 
         voice_label = self._voice_var.get()
         voice_id = self._voice_map.get(voice_label)
@@ -1898,6 +1943,8 @@ class LumeApp(tk.Tk):
 
     def _stop(self) -> None:
         self._playing = False
+        self._paused_offset = None
+        self._last_chunk_start = 0
         self._worker.stop()
         self._play_btn.config(text="▶  Play", bg=ACCENT)
         self._text.tag_remove("speaking", "1.0", "end")
@@ -1908,6 +1955,7 @@ class LumeApp(tk.Tk):
         def _ui():
             if not self._playing:
                 return
+            self._last_chunk_start = abs_start
             pct = (idx / max(1, total)) * 100.0
             self._prog_var.set(pct)
             self._status(f"Speaking {idx}/{total}  ·  {preview}")
@@ -1917,12 +1965,14 @@ class LumeApp(tk.Tk):
             self._text.tag_add("speaking", start_idx, end_idx)
             self._text.see(start_idx)
 
-        self.after(0, _ui)
+        self._enqueue_ui(_ui)
 
     def _on_done(self) -> None:
         def _done():
             if not self._playing:
                 return
+            self._paused_offset = None
+            self._last_chunk_start = 0
             self._text.tag_remove("speaking", "1.0", "end")
             if (
                 not self._reading_selection
@@ -1944,7 +1994,7 @@ class LumeApp(tk.Tk):
             self._prog_var.set(0.0)
             self._status("Book complete" if (self._book_chapters and not self._reading_selection) else "Done")
 
-        self.after(0, _done)
+        self._enqueue_ui(_done)
 
     def _on_error(self, msg: str) -> None:
         def _err():
@@ -1953,19 +2003,21 @@ class LumeApp(tk.Tk):
             self._text.tag_remove("speaking", "1.0", "end")
             self._status(f"Error: {msg}")
 
-        self.after(0, _err)
+        self._enqueue_ui(_err)
 
     def _status(self, msg: str) -> None:
         self._status_lbl.config(text=msg)
 
-    def _clear_placeholder(self, _event) -> None:
-        if self._text.get("1.0", "end").strip() == PLACEHOLDER:
+    def _clear_placeholder(self, _event=None) -> None:
+        if not self._has_user_text and self._text.get("1.0", "end").strip() == PLACEHOLDER:
             self._text.delete("1.0", "end")
+            self._has_user_text = True
 
     def _paste_clipboard(self) -> None:
         try:
             text = self.clipboard_get()
             self._stop()
+            self._has_user_text = True
             self._text.delete("1.0", "end")
             self._text.insert("1.0", text)
         except tk.TclError:
@@ -1975,6 +2027,7 @@ class LumeApp(tk.Tk):
         self._stop()
         self._book_chapters = []
         self._book_path = None
+        self._has_user_text = False
         self._hide_book_bar()
         self._bm_bar.clear()
         self._text.delete("1.0", "end")

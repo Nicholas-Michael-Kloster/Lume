@@ -772,11 +772,56 @@
       return '';
     }
 
-    const htmlEntries = entries
-      .filter(e => /\.(xhtml|html|htm)$/i.test(e.name) && !/(toc|nav|cover|copyright)/i.test(e.name))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const loaded = [];
+    const byName = new Map(entries.map(e => [e.name, e]));
+    function resolveRelPath(baseDir, href) {
+      const clean = (href || '').split('#')[0].split('?')[0];
+      const combined = baseDir ? `${baseDir}/${clean}` : clean;
+      const out = [];
+      for (const seg of combined.split('/')) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') out.pop();
+        else out.push(seg);
+      }
+      return out.join('/');
+    }
+
     const parser = new DOMParser();
+    let orderedEntries = [];
+    let opfPath = '';
+    const containerEnt = byName.get('META-INF/container.xml');
+    if (containerEnt) {
+      const cXml = parser.parseFromString(await extractEntry(containerEnt), 'application/xml');
+      const rf = cXml.querySelector('rootfile');
+      if (rf && rf.getAttribute('full-path')) opfPath = rf.getAttribute('full-path');
+    }
+    if (!opfPath) {
+      const foundOpf = entries.find(e => /\.opf$/i.test(e.name));
+      if (foundOpf) opfPath = foundOpf.name;
+    }
+    if (opfPath && byName.has(opfPath)) {
+      const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : '';
+      const opfDoc = parser.parseFromString(await extractEntry(byName.get(opfPath)), 'application/xml');
+      const idToHref = new Map();
+      opfDoc.querySelectorAll('manifest > item, item').forEach(it => {
+        const id = it.getAttribute('id'), href = it.getAttribute('href');
+        if (id && href) idToHref.set(id, resolveRelPath(opfDir, href));
+      });
+      opfDoc.querySelectorAll('spine > itemref, itemref').forEach(ir => {
+        if ((ir.getAttribute('linear') || '').toLowerCase() === 'no') return;
+        const target = idToHref.get(ir.getAttribute('idref') || '');
+        if (target && byName.has(target)) orderedEntries.push(byName.get(target));
+      });
+    }
+    if (!orderedEntries.length) {
+      orderedEntries = entries
+        .filter(e => /\.(xhtml|html|htm)$/i.test(e.name))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    }
+
+    const htmlEntries = orderedEntries.filter(
+      e => /\.(xhtml|html|htm)$/i.test(e.name) && !/(^|\/)(toc|nav|cover|copyright|titlepage)\b/i.test(e.name)
+    );
+    const loaded = [];
     for (const ent of htmlEntries) {
       const rawHtml = await extractEntry(ent);
       if (!rawHtml) continue;

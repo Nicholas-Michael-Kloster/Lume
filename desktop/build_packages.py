@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build reproducible Lume 1.0 release packages for Linux, Ubuntu, Windows, macOS, Android, and iOS."""
+"""Build reproducible Lume 2.0 C++20 & CUDA release packages for Ubuntu, Linux, Windows, macOS, Android, and iOS."""
 
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import stat
 import subprocess
@@ -13,15 +14,16 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 
 CORE_FILES = (
+    "CMakeLists.txt",
+    "voice_profiles.json",
     "lume.py",
     "lume_gui.py",
     "audio_fx.py",
     "lume_header.py",
     "tts.py",
-    "voice_profiles.json",
     "pyproject.toml",
     "requirements.txt",
     "README.md",
@@ -41,6 +43,20 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def ensure_cpp_binaries(root: Path) -> Path:
+    build_dir = root / "build"
+    if not (build_dir / "lume").is_file() or not (build_dir / "lume-gui").is_file():
+        subprocess.run(
+            ["cmake", "-S", str(root), "-B", str(build_dir), "-DCMAKE_BUILD_TYPE=Release"],
+            check=True,
+        )
+        subprocess.run(
+            ["cmake", "--build", str(build_dir), f"-j{os.cpu_count() or 4}"],
+            check=True,
+        )
+    return build_dir
+
+
 def add_dir_to_zip(zf: zipfile.ZipFile, src_dir: Path, prefix: str) -> None:
     for item in sorted(src_dir.rglob("*")):
         if item.is_dir() or "__pycache__" in item.parts or ".build" in item.parts:
@@ -56,18 +72,28 @@ def copy_core_tree(root: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     for f in CORE_FILES:
         shutil.copy2(root / f, dest / f)
+    for cpp_dir in ("include", "src", "tests"):
+        shutil.copytree(root / cpp_dir, dest / cpp_dir, dirs_exist_ok=True)
     shutil.copytree(root / "assets", dest / "assets", dirs_exist_ok=True)
     shutil.copytree(root / "web", dest / "web", dirs_exist_ok=True)
     shutil.copytree(root / "extension", dest / "extension", dirs_exist_ok=True)
 
 
-def build_linux_tarball(root: Path, staging: Path, out_dir: Path) -> Path:
+def build_linux_tarball(root: Path, build_dir: Path, staging: Path, out_dir: Path) -> Path:
     pkg = staging / "Lume-Linux"
     copy_core_tree(root, pkg)
+    bin_dir = pkg / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for bin_name in ("lume", "lume-gui", "lume-header"):
+        src_bin = build_dir / bin_name
+        if src_bin.is_file():
+            dst_bin = bin_dir / bin_name
+            shutil.copy2(src_bin, dst_bin)
+            dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     shutil.copytree(root / "desktop" / "linux", pkg / "desktop" / "linux", dirs_exist_ok=True)
     for exe in (pkg / "lume.py", pkg / "lume_gui.py", pkg / "desktop" / "linux" / "install-desktop-shortcut.sh"):
         exe.chmod(exe.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    archive = out_dir / f"lume-v{VERSION}-linux.tar.gz"
+    archive = out_dir / f"lume-v{VERSION}-linux-x86_64.tar.gz"
     with tarfile.open(archive, "w:gz") as tf:
         tf.add(pkg, arcname="Lume")
     return archive
@@ -76,11 +102,12 @@ def build_linux_tarball(root: Path, staging: Path, out_dir: Path) -> Path:
 def build_ubuntu_deb(root: Path, out_dir: Path) -> Path | None:
     if not shutil.which("dpkg-deb"):
         return None
+    arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() or "amd64"
     subprocess.run(
         ["bash", str(root / "desktop" / "linux" / "build-deb.sh"), str(out_dir)],
         check=True,
     )
-    return out_dir / f"lume_{VERSION}_all.deb"
+    return out_dir / f"lume_{VERSION}_{arch}.deb"
 
 
 def build_windows_zip(root: Path, staging: Path, out_dir: Path) -> Path:
@@ -146,6 +173,11 @@ def main() -> int:
     root = repo_root()
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else (root / "dist")
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("*"):
+        if stale.is_file():
+            stale.unlink()
+
+    build_dir = ensure_cpp_binaries(root)
 
     artifacts: list[Path] = []
     with tempfile.TemporaryDirectory(prefix="lume-pkg-") as tmp:
@@ -153,7 +185,7 @@ def main() -> int:
         deb = build_ubuntu_deb(root, out_dir)
         if deb and deb.is_file():
             artifacts.append(deb)
-        artifacts.append(build_linux_tarball(root, staging, out_dir))
+        artifacts.append(build_linux_tarball(root, build_dir, staging, out_dir))
         artifacts.append(build_windows_zip(root, staging, out_dir))
         artifacts.append(build_macos_zip(root, staging, out_dir))
         apk = build_android_apk(root, out_dir)
@@ -166,7 +198,7 @@ def main() -> int:
         digest = sha256_file(art)
         kb = art.stat().st_size / 1024.0
         sums_lines.append(f"{digest}  {art.name}")
-        print(f"Built {art.name:<32} ({kb:8.1f} KB)  SHA-256={digest}")
+        print(f"Built {art.name:<36} ({kb:8.1f} KB)  SHA-256={digest}")
 
     sums_file = out_dir / "SHA256SUMS.txt"
     sums_file.write_text("\n".join(sums_lines) + "\n", encoding="utf-8")

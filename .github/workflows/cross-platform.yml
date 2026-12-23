@@ -1,4 +1,4 @@
-name: Cross-Platform Verification
+name: Cross-Platform C++20, CUDA Kernel, & Packaging Verification
 
 on:
   push:
@@ -6,28 +6,31 @@ on:
   pull_request:
 
 jobs:
-  desktop-matrix:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  cpp20-ubuntu:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install system audio tools (Ubuntu)
-        if: runner.os == 'Linux'
+      - name: Install C++20, PortAudio, OpenSSL, libzip, libxml2, X11, Cairo, Pango, and FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y mpv ffmpeg librsvg2-bin python3-tk
-      - name: Install Python dependencies
+          sudo apt-get install -y \
+            cmake g++ pkg-config libssl-dev zlib1g-dev portaudio19-dev \
+            libzip-dev libxml2-dev libx11-dev libcairo2 libpango-1.0-0 \
+            libpangocairo-1.0-0 mpv ffmpeg librsvg2-bin python3-tk
+      - name: Configure and Build Lume 2.0 C++20 & Unified CUDA/AVX2 Suite
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-      - name: Run Lume unit and packaging tests
-        run: python -m unittest discover -s . -p "test_*.py" -v
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+      - name: Run Native C++20 & CUDA Kernel Unit Suite (ctest) + Headless Cairo/Pango Self-Test
+        run: |
+          ctest --test-dir build --output-on-failure -V
+          ./build/lume-gui --self-test
+          ./build/lume --gpu-info
+      - name: Install Python test dependencies & run end-to-end packaging tests
+        run: |
+          python3 -m pip install --upgrade pip --break-system-packages || true
+          pip3 install -r requirements.txt --break-system-packages || pip3 install -r requirements.txt
+          python3 -m unittest discover -s . -p "test_*.py" -v
 
   apple-swift-core:
     runs-on: macos-latest

@@ -37,18 +37,26 @@ function savePrefs() {
   chrome.storage.local.set({ [STORE]: prefs });
 }
 
-// Inject or toggle Lume on the active tab
+// Inject or toggle Lume on the active tab (close popup only after async dispatch finishes)
 injectBtn.addEventListener('click', () => {
   chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
-    if (!tabs[0]) return;
-    chrome.tabs.sendMessage(tabs[0].id, { action: 'toggle' }, () => {
+    if (!tabs || !tabs[0]) {
+      window.close();
+      return;
+    }
+    const tabId = tabs[0].id;
+    chrome.tabs.sendMessage(tabId, { action: 'toggle' }, () => {
       if (chrome.runtime.lastError) {
-        chrome.scripting.executeScript({
-          target: { tabId: tabs[0].id },
-          files: ['content/content.js'],
-        });
+        chrome.scripting.executeScript(
+          {
+            target: { tabId },
+            files: ['content/content.js'],
+          },
+          () => window.close()
+        );
+      } else {
+        window.close();
       }
     });
   });
-  window.close();
 });

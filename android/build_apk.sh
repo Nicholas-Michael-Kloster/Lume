@@ -86,7 +86,8 @@ keytool -genkeypair -noprompt \
   -keypass LumeStudio2026 \
   -dname "CN=Lume Voice Studio, OU=Research, O=Nuclide Research, L=Local, ST=US, C=US" >/dev/null 2>&1
 
-OUT_APK="$OUT_DIR/Lume-v1.0.0-android.apk"
+VERSION="${LUME_VERSION:-2.0.0}"
+OUT_APK="$OUT_DIR/Lume-v${VERSION}-android.apk"
 apksigner sign \
   --ks "$KEYSTORE" \
   --ks-key-alias lume \

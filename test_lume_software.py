@@ -132,9 +132,12 @@ class LumeSoftwareTests(unittest.TestCase):
         cfg = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         proj = cfg["project"]
         self.assertEqual(proj["name"], "lume")
-        self.assertEqual(proj["version"], "1.0.0")
+        self.assertEqual(proj["version"], "2.0.0")
         self.assertEqual(proj["scripts"]["lume"], "lume:cli_main")
         self.assertEqual(proj["gui-scripts"]["lume-gui"], "lume_gui:main")
+        self.assertTrue((REPO_ROOT / "CMakeLists.txt").is_file())
+        self.assertTrue((REPO_ROOT / "src" / "cuda" / "lume_dsp_cuda.cu").is_file())
+        self.assertTrue((REPO_ROOT / "src" / "cuda" / "lume_kernels.cuh").is_file())
 
     def test_trust_lume_cue_monotonicity(self):
         high = audio_fx.build_trust_lume_cue(0.95)
@@ -148,7 +151,7 @@ class LumeSoftwareTests(unittest.TestCase):
         self.assertFalse(any("aecho=" in f for f in high["trust_filters"]))
         self.assertTrue(any("aecho=" in f for f in low["trust_filters"]))
 
-    def test_cli_entrypoints_run_cleanly(self):
+    def test_cli_and_cpp20_native_binaries_run_cleanly(self):
         p = subprocess.run(
             [sys.executable, str(REPO_ROOT / "lume.py"), "--header"],
             capture_output=True,
@@ -158,6 +161,36 @@ class LumeSoftwareTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(len(p.stdout.strip()) > 0)
 
+        build_dir = REPO_ROOT / "build"
+        if (build_dir / "lume").is_file():
+            gpu = subprocess.run(
+                [str(build_dir / "lume"), "--gpu-info"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(gpu.returncode, 0, gpu.stderr)
+            self.assertIn("Compute Backend", gpu.stdout)
+            self.assertEqual(gpu.stderr.strip(), "")
+
+            ct = subprocess.run(
+                ["ctest", "--test-dir", str(build_dir), "--output-on-failure"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ct.returncode, 0, ct.stdout + ct.stderr)
+
+        if (build_dir / "lume-gui").is_file():
+            gui_st = subprocess.run(
+                [str(build_dir / "lume-gui"), "--self-test"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(gui_st.returncode, 0, gui_st.stderr)
+            self.assertIn("PASS", gui_st.stdout)
+
     def test_ubuntu_deb_and_linux_packaging_scripts(self):
         install_sh = REPO_ROOT / "desktop" / "linux" / "install-desktop-shortcut.sh"
         deb_sh = REPO_ROOT / "desktop" / "linux" / "build-deb.sh"
@@ -166,20 +199,23 @@ class LumeSoftwareTests(unittest.TestCase):
             chk = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
             self.assertEqual(chk.returncode, 0, chk.stderr)
 
-        if shutil.which("dpkg-deb"):
+        if shutil.which("dpkg-deb") and (REPO_ROOT / "build" / "lume").is_file():
+            arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() or "amd64"
             with tempfile.TemporaryDirectory() as tmp:
-                res = subprocess.run(["bash", str(deb_sh), tmp], capture_output=True, text=True, timeout=30)
+                res = subprocess.run(["bash", str(deb_sh), tmp], capture_output=True, text=True, timeout=45)
                 self.assertEqual(res.returncode, 0, res.stderr)
-                deb_file = Path(tmp) / "lume_1.0.0_all.deb"
+                deb_file = Path(tmp) / f"lume_2.0.0_{arch}.deb"
                 self.assertTrue(deb_file.is_file())
                 contents = subprocess.run(["dpkg-deb", "-c", str(deb_file)], capture_output=True, text=True)
                 self.assertIn("./usr/bin/lume", contents.stdout)
                 self.assertIn("./usr/bin/lume-gui", contents.stdout)
+                self.assertIn("./usr/bin/lume-header", contents.stdout)
                 self.assertIn("./usr/share/applications/lume.desktop", contents.stdout)
 
     def test_zero_legacy_wording_and_zero_em_dashes(self):
         legacy_word = "ni" + "na"
         text_exts = {
+            ".cpp", ".hpp", ".cu", ".cuh", ".c", ".h",
             ".py", ".md", ".json", ".svg", ".js", ".txt", ".html", ".css",
             ".toml", ".sh", ".bat", ".ps1", ".swift", ".java", ".xml", ".plist",
             ".xcprivacy", ".pbxproj", ".yml",

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lume"
-version = "1.0.0"
-description = "Lume 1.0 open source neural TTS, book reader, 24 calibrated voices, and 5-band Voice Studio across Linux, Ubuntu, Windows, macOS, Android, and iOS"
+version = "2.0.0"
+description = "Lume 2.0 C++20 & CUDA neural TTS reader, 24 calibrated voices, and real-time 5-band Equalizer Studio across Linux, Ubuntu, Windows, macOS, Android, and iOS"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "GPL-3.0-only"}
