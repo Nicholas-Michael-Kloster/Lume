@@ -21,6 +21,7 @@ import http.server
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -940,6 +941,8 @@ def _synthesize_kokoro_inprocess(
     local_meta = find_local_exclusive_spec(f"kokoro:{spec}") or find_local_exclusive_spec(spec)
 
     recipe = KOKORO_SIGNATURE_BLENDS[spec]["recipe"] if spec in KOKORO_SIGNATURE_BLENDS else spec
+    if not recipe.strip():
+        raise ValueError("Kokoro voice specification cannot be empty.")
     lang = str(local_meta.get("lang_code")) if (local_meta and local_meta.get("lang_code")) else _kokoro_lang_for_voice(spec)
     base_speed = float(local_meta.get("speed_scale", 1.0)) if local_meta else 1.0
     speed = max(0.5, min(2.0, base_speed * (1.0 + rate_pct / 100.0)))
@@ -970,13 +973,23 @@ def _synthesize_kokoro_inprocess(
                 continue
             if ":" in part:
                 vname, wraw = part.split(":", 1)
-                w = float(wraw)
+                try:
+                    w = float(wraw)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid Kokoro blend weight in '{part}': {wraw}") from exc
+                if not math.isfinite(w) or w < 0.0:
+                    raise ValueError(f"Invalid Kokoro blend weight in '{part}': {wraw}")
             else:
                 vname, w = part, 1.0
-            vec = load_style(vname.strip())
+            vname = vname.strip()
+            if not vname:
+                raise ValueError(f"Empty voice name in Kokoro blend: {recipe}")
+            vec = load_style(vname)
             acc = vec * w if acc is None else (acc + vec * w)
             wsum += w
-        voice_arg = (acc / max(wsum, 1e-6)).astype(np.float32)
+        if acc is None or wsum <= 0.0:
+            raise ValueError(f"Invalid Kokoro blend specification: {recipe}")
+        voice_arg = (acc / wsum).astype(np.float32)
     else:
         voice_arg = load_style(recipe)
 
@@ -1040,6 +1053,8 @@ def _synthesize_pocket_inprocess(
     reuse_cache: bool = False,
 ) -> bytes:
     global _WARM_POCKET
+    if not voice_name.strip():
+        raise ValueError("Pocket voice name cannot be empty.")
     import torch
     from pocket_tts import TTSModel
 
@@ -1128,12 +1143,15 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
     word_count = max(1, len(text.split()))
     n_pred = min(360, max(96, word_count * 22))
     prompt = f"<|audio|>{voice_name}: {text}<|eot_id|><custom_token_4>"
+    ctx_size = min(2048, max(1024, len(prompt) + n_pred + 128))
     proc = subprocess.run(
         [
             llama_bin,
             "-m", str(gguf_path),
             "-p", prompt,
             "-n", str(n_pred),
+            "-c", str(ctx_size),
+            "-no-cnv",
             "-t", str(default_cpu_threads()),
             "--temp", "0.6",
             "--top-p", "0.9",
@@ -1142,10 +1160,15 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
             "--special",
             "-ngl", "0",
         ],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        timeout=50,
+        timeout=max(60, int(n_pred * 0.4) + 30),
     )
+    if proc.returncode != 0:
+        err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
+        detail = " | ".join(err_tail) if err_tail else "unknown error"
+        raise RuntimeError(f"Orpheus llama-completion exited with code {proc.returncode}: {detail}")
     raw_out = proc.stdout or ""
     tok_ids = [int(m) for m in re.findall(r"<custom_token_(\d+)>", raw_out)]
     # Orpheus audio codes start at custom_token_10 (offset 10) in 7-token SNAC frames
@@ -1512,6 +1535,9 @@ def serve_warm_loopback(host: str = "127.0.0.1", port: int = 8779, idle_timeout:
                     self._send_json(400, {"error": "invalid payload length"})
                     return
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    self._send_json(400, {"error": "expected JSON object"})
+                    return
                 voice_id = str(body.get("voice", "")).strip()
                 text = str(body.get("text", "")).strip()
                 engine = voice_id.split(":", 1)[0].lower() if ":" in voice_id else ""
@@ -1534,6 +1560,8 @@ def serve_warm_loopback(host: str = "127.0.0.1", port: int = 8779, idle_timeout:
                 self.send_header("Content-Length", str(len(wav)))
                 self.end_headers()
                 self.wfile.write(wav)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)})
 

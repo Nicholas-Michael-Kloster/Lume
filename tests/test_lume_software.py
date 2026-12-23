@@ -5,13 +5,18 @@ from __future__ import annotations
 import json
 import plistlib
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import tomllib
 import unittest
 from unittest import mock
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -352,6 +357,149 @@ class LumeSoftwareTests(unittest.TestCase):
                     legacy_offenders.append(str(path.relative_to(REPO_ROOT)))
         self.assertEqual(em_offenders, [], f"Found U+2014 em dashes in: {em_offenders}")
         self.assertEqual(legacy_offenders, [], f"Found legacy wording in: {legacy_offenders}")
+
+    def test_gitignore_excludes_swift_and_android_build_trees(self):
+        gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("platforms/apple/LumeCore/.build/", gitignore)
+        self.assertIn("platforms/android/build/", gitignore)
+        tracked = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-files", "platforms/apple/LumeCore/.build", "platforms/android/build"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(tracked.returncode, 0, tracked.stderr)
+        self.assertEqual(tracked.stdout.strip(), "", f"Tracked build artifacts found: {tracked.stdout}")
+
+    def test_orpheus_direct_flags_and_error_handling(self):
+        import lume_local_tts
+
+        with mock.patch.object(lume_local_tts, "get_available_ram_mb", return_value=8192), \
+             mock.patch.object(lume_local_tts, "find_llama_completion_bin", return_value="/usr/bin/llama-completion"), \
+             mock.patch.object(Path, "is_file", return_value=True):
+
+            fail_proc = mock.MagicMock(returncode=1, stderr="simulated OOM", stdout="")
+            with mock.patch("subprocess.run", return_value=fail_proc) as run_mock:
+                with self.assertRaises(RuntimeError) as ctx:
+                    lume_local_tts._synthesize_orpheus_direct("Lume test.", "tara", 0.0)
+                self.assertIn("code 1", str(ctx.exception))
+                args, kwargs = run_mock.call_args
+                cmd = args[0]
+                self.assertIn("-c", cmd)
+                ctx_val = int(cmd[cmd.index("-c") + 1])
+                self.assertGreaterEqual(ctx_val, 1024)
+                self.assertLessEqual(ctx_val, 2048)
+                self.assertIn("-no-cnv", cmd)
+                self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+
+            empty_proc = mock.MagicMock(returncode=0, stderr="", stdout="no audio tokens here")
+            with mock.patch("subprocess.run", return_value=empty_proc) as run_mock:
+                with self.assertRaises(RuntimeError) as ctx:
+                    lume_local_tts._synthesize_orpheus_direct("Lume test.", "tara", 0.0)
+                self.assertIn("no SNAC audio frames", str(ctx.exception))
+                args, kwargs = run_mock.call_args
+                cmd = args[0]
+                self.assertIn("-c", cmd)
+                self.assertIn("-no-cnv", cmd)
+                self.assertEqual(kwargs.get("stdin"), subprocess.DEVNULL)
+
+    def test_warm_loopback_returns_400_on_invalid_voices(self):
+        import lume_local_tts
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        inproc_ready = (
+            lume_local_tts._has_inprocess_module("kokoro_onnx")
+            and lume_local_tts._has_inprocess_module("onnxruntime")
+            and lume_local_tts._has_inprocess_module("pocket_tts")
+            and lume_local_tts._has_inprocess_module("torch")
+        )
+
+        def _post(path: str, payload: dict) -> tuple[int, dict]:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                try:
+                    return exc.code, json.loads(exc.read().decode("utf-8"))
+                finally:
+                    exc.close()
+
+        def _wait_healthy() -> None:
+            healthy = False
+            for _ in range(60):
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+                        if r.status == 200:
+                            healthy = True
+                            break
+                except Exception:
+                    time.sleep(0.05)
+            self.assertTrue(healthy, "Warm loopback daemon failed to start on ephemeral port")
+
+        bad_voices = [
+            "kokoro:nonexistent_xyz",
+            "kokoro:,",
+            "kokoro:af_heart:0,af_bella:0",
+            "pocket:nonexistent_pocket_xyz",
+        ]
+
+        if inproc_ready:
+            proc = subprocess.Popen(
+                [sys.executable, str(REPO_ROOT / "python" / "lume_local_tts.py"),
+                 "serve", "--host", "127.0.0.1", "--port", str(port), "--idle-timeout", "60"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                _wait_healthy()
+                for bvid in bad_voices:
+                    code, body = _post("/synthesize", {"voice": bvid, "text": "hello"})
+                    self.assertEqual(code, 400, f"Expected HTTP 400 for {bvid}, got {code}: {body}")
+                    self.assertIn("error", body)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(json.loads(r.read().decode("utf-8"))["status"], "ok")
+                code_sd, body_sd = _post("/shutdown", {})
+                self.assertEqual(code_sd, 200)
+                self.assertEqual(body_sd.get("status"), "shutting_down")
+                self.assertEqual(proc.wait(timeout=10), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+        else:
+            with mock.patch("signal.signal"), \
+                 mock.patch.object(lume_local_tts, "synthesize_open_weight_wav", side_effect=ValueError("Unknown voice")):
+                srv_thread = threading.Thread(
+                    target=lume_local_tts.serve_warm_loopback,
+                    kwargs={"host": "127.0.0.1", "port": port, "idle_timeout": 60.0},
+                    daemon=True,
+                )
+                srv_thread.start()
+                try:
+                    _wait_healthy()
+                    for bvid in bad_voices:
+                        code, body = _post("/synthesize", {"voice": bvid, "text": "hello"})
+                        self.assertEqual(code, 400, f"Expected HTTP 400 for {bvid}, got {code}: {body}")
+                        self.assertIn("error", body)
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r:
+                        self.assertEqual(r.status, 200)
+                        self.assertEqual(json.loads(r.read().decode("utf-8"))["status"], "ok")
+                finally:
+                    try:
+                        _post("/shutdown", {})
+                    except Exception:
+                        pass
+                    srv_thread.join(timeout=5)
 
 
 if __name__ == "__main__":

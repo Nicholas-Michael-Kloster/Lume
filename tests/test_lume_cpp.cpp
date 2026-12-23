@@ -9,6 +9,9 @@
 
 #include <zip.h>
 
+#include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -19,7 +22,13 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -251,6 +260,174 @@ void test_trust_cue_monotonicity_and_header() {
     ++g_passed;
 }
 
+void test_unresponsive_child_cancellation_under_150ms() {
+#if defined(__linux__) || defined(__APPLE__)
+    struct EnvAndFileGuard {
+        std::string prev_script;
+        bool had_prev = false;
+        std::filesystem::path script_path;
+        std::filesystem::path pid_path;
+        ~EnvAndFileGuard() {
+            if (had_prev) {
+                ::setenv("LUME_LOCAL_TTS_SCRIPT", prev_script.c_str(), 1);
+            } else {
+                ::unsetenv("LUME_LOCAL_TTS_SCRIPT");
+            }
+            std::error_code ec;
+            std::filesystem::remove(script_path, ec);
+            std::filesystem::remove(pid_path, ec);
+        }
+    } guard;
+
+    if (const char* cur = std::getenv("LUME_LOCAL_TTS_SCRIPT")) {
+        guard.had_prev = true;
+        guard.prev_script = cur;
+    }
+    auto tmp_dir = std::filesystem::temp_directory_path();
+    guard.script_path = tmp_dir / ("lume_mock_sigterm_ignore_" + std::to_string(::getpid()) + ".py");
+    guard.pid_path = tmp_dir / ("lume_mock_sigterm_pid_" + std::to_string(::getpid()) + ".txt");
+    std::error_code ec;
+    std::filesystem::remove(guard.pid_path, ec);
+
+    {
+        std::ofstream ofs(guard.script_path);
+        ofs << "import os, signal, time\n"
+            << "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            << "tmp_p = r'" << guard.pid_path.string() << ".tmp'\n"
+            << "final_p = r'" << guard.pid_path.string() << "'\n"
+            << "with open(tmp_p, 'w') as f:\n"
+            << "    f.write(str(os.getpid()))\n"
+            << "os.replace(tmp_p, final_p)\n"
+            << "time.sleep(30)\n";
+    }
+    ::setenv("LUME_LOCAL_TTS_SCRIPT", guard.script_path.c_str(), 1);
+
+    auto wait_for_pid = [&](int timeout_ms) -> pid_t {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (std::filesystem::is_regular_file(guard.pid_path)) {
+                std::ifstream ifs(guard.pid_path);
+                long long pid_val = 0;
+                if (ifs >> pid_val && pid_val > 0) {
+                    return static_cast<pid_t>(pid_val);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return 0;
+    };
+
+    lume::AudioEngine engine;
+
+    // 1. AudioEngine::stop() must kill a SIGTERM-ignoring subprocess in < 150 ms
+    engine.play_text("First sentence for unresponsive child stop test.", "qwen3:serena");
+    pid_t pid1 = wait_for_pid(2500);
+    LUME_ASSERT(pid1 > 0, "mock SIGTERM-ignoring child process started");
+
+    auto t0 = std::chrono::steady_clock::now();
+    engine.stop();
+    double stop_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    LUME_ASSERT(stop_ms < 150.0, "AudioEngine::stop() cancelled SIGTERM-ignoring child in < 150 ms");
+    LUME_ASSERT(::kill(pid1, 0) != 0 && errno == ESRCH, "zero orphan process after stop()");
+
+    // 2. AudioEngine::play_text() preemption must kill a SIGTERM-ignoring subprocess in < 150 ms
+    std::filesystem::remove(guard.pid_path, ec);
+    engine.play_text("Second sentence for unresponsive child preemption test.", "qwen3:serena");
+    pid_t pid2 = wait_for_pid(2500);
+    LUME_ASSERT(pid2 > 0, "second mock child process started");
+
+    auto t1 = std::chrono::steady_clock::now();
+    engine.play_text("Immediate native voice switch.", "ZoeNative-3D");
+    double preempt_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+    LUME_ASSERT(preempt_ms < 150.0, "AudioEngine::play_text() preempted SIGTERM-ignoring child in < 150 ms");
+    engine.stop();
+    LUME_ASSERT(::kill(pid2, 0) != 0 && errno == ESRCH, "zero orphan process after play_text() preemption");
+
+    // 3. Direct synthesize_chunk_stereo(..., should_cancel) aborts unresponsive child cleanly
+    std::filesystem::remove(guard.pid_path, ec);
+    std::atomic<bool> cancel_flag{false};
+    std::thread killer([&]() {
+        pid_t p = wait_for_pid(2500);
+        if (p > 0) {
+            cancel_flag.store(true, std::memory_order_release);
+        }
+    });
+    auto buf = lume::synthesize_chunk_stereo(
+        "Direct should_cancel check.",
+        "qwen3:serena",
+        0, 0, 0,
+        [&]() { return cancel_flag.load(std::memory_order_acquire); });
+    killer.join();
+    LUME_ASSERT(buf.empty(), "synthesize_chunk_stereo returned empty buffer when cancelled");
+#endif
+    ++g_passed;
+}
+
+void test_zoe_native_3d_cancellation_under_150ms() {
+    std::string long_text =
+        "Starlight gathers softly over the quiet valley as every formant tracks the opening melody cleanly. "
+        "Across the second long clause of more than three hundred characters our native C++20 engine weaves "
+        "five resonant formants with Woodworth binaural spatial cues and Schroeder reverberation without blocking "
+        "any interactive playback transition or seek request.";
+    LUME_ASSERT(long_text.size() >= 300, "test prose >= 300 chars");
+
+    // 1. Direct synthesize_zoe_native_speech early abort via should_cancel mid-synthesis
+    {
+        size_t calls = 0;
+        std::chrono::steady_clock::time_point flipped_at{};
+        auto buf = lume::synthesize_zoe_native_speech(
+            long_text,
+            0.0f, 0.0f, 0.0f, true,
+            [&]() {
+                if (++calls == 40) {
+                    flipped_at = std::chrono::steady_clock::now();
+                    return true;
+                }
+                return calls > 40;
+            });
+        LUME_ASSERT(calls >= 40, "should_cancel reached mid-synthesis");
+        double abort_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - flipped_at).count();
+        LUME_ASSERT(abort_ms < 150.0, "synthesize_zoe_native_speech aborted in < 150 ms");
+        LUME_ASSERT(buf.empty(), "cancelled synthesize_zoe_native_speech returned empty buffer");
+    }
+
+    // 2. Direct spatialize_binaural_3d early abort via should_cancel
+    {
+        std::vector<float> mono(44100 * 4, 0.25f);
+        auto t0 = std::chrono::steady_clock::now();
+        auto sp = lume::spatialize_binaural_3d(
+            mono, 44100, 8.0f, 12.0f, 0.16f, true,
+            []() { return true; });
+        double sp_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        LUME_ASSERT(sp_ms < 150.0, "spatialize_binaural_3d aborted in < 150 ms");
+        LUME_ASSERT(sp.empty(), "cancelled spatialize_binaural_3d returned empty buffer");
+    }
+
+    // 3. AudioEngine stop(), seek_chunk(), and play_text() preemption on long ZoeNative-3D prose < 150 ms
+    lume::AudioEngine engine;
+    engine.play_text(long_text, "ZoeNative-3D");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    auto t_seek = std::chrono::steady_clock::now();
+    engine.seek_chunk(1);
+    double seek_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_seek).count();
+    LUME_ASSERT(seek_ms < 150.0, "AudioEngine::seek_chunk() on ZoeNative-3D completed in < 150 ms");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    auto t_pre = std::chrono::steady_clock::now();
+    engine.play_text(long_text, "ZoeNative-3D");
+    double pre_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pre).count();
+    LUME_ASSERT(pre_ms < 150.0, "AudioEngine::play_text() preemption on ZoeNative-3D completed in < 150 ms");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    auto t_stop = std::chrono::steady_clock::now();
+    engine.stop();
+    double stop_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_stop).count();
+    LUME_ASSERT(stop_ms < 150.0, "AudioEngine::stop() on ZoeNative-3D completed in < 150 ms");
+    ++g_passed;
+}
+
 }  // namespace
 
 int main() {
@@ -263,6 +440,8 @@ int main() {
     test_offline_zoe_native_3d_voice_and_wav_roundtrip();
     test_epub_opf_spine_reading_order();
     test_trust_cue_monotonicity_and_header();
+    test_unresponsive_child_cancellation_under_150ms();
+    test_zoe_native_3d_cancellation_under_150ms();
 
     std::cout << "Result: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

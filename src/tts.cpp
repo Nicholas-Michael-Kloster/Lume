@@ -359,8 +359,20 @@ public:
     TlsSocket(const TlsSocket&) = delete;
     TlsSocket& operator=(const TlsSocket&) = delete;
 
-    bool connect_host(const char* host, const char* port, int timeout_ms = 6500) {
+    bool connect_host(
+        const char* host,
+        const char* port,
+        int timeout_ms = 6500,
+        const std::function<bool()>& cancel_fn = {}) {
 #if defined(__linux__) || defined(__APPLE__)
+        timeout_ms_ = std::max(200, timeout_ms);
+        start_epoch_ = g_tts_cancel_epoch.load(std::memory_order_acquire);
+        cancel_fn_ = cancel_fn;
+
+        if (cancelled()) {
+            return false;
+        }
+
         struct addrinfo hints{};
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = SOCK_STREAM;
@@ -371,31 +383,32 @@ public:
 
         int sock = -1;
         for (auto* p = res; p != nullptr; p = p->ai_next) {
+            if (cancelled()) break;
             int fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
             if (fd < 0) continue;
             int flags = ::fcntl(fd, F_GETFL, 0);
             ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
             int rc = ::connect(fd, p->ai_addr, p->ai_addrlen);
             if (rc == 0) {
-                ::fcntl(fd, F_SETFL, flags);
                 sock = fd;
                 break;
             }
             if (errno == EINPROGRESS) {
-                const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms_);
                 while (std::chrono::steady_clock::now() < deadline) {
-                    if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch) {
+                    if (cancelled()) {
                         break;
                     }
                     struct pollfd pfd{fd, POLLOUT, 0};
-                    int pr = ::poll(&pfd, 1, 100);
-                    if (pr < 0) break;
+                    int pr = ::poll(&pfd, 1, 15);
+                    if (pr < 0) {
+                        if (errno == EINTR) continue;
+                        break;
+                    }
                     if (pr == 0) continue;
                     int so_err = 0;
                     socklen_t slen = sizeof(so_err);
                     if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
-                        ::fcntl(fd, F_SETFL, flags);
                         sock = fd;
                     }
                     break;
@@ -407,12 +420,6 @@ public:
         ::freeaddrinfo(res);
         if (sock < 0) return false;
 
-        struct timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-        ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
         ctx_ = SSL_CTX_new(TLS_client_method());
         if (!ctx_) {
             ::close(sock);
@@ -421,38 +428,86 @@ public:
         SSL_CTX_set_default_verify_paths(ctx_);
         ssl_ = SSL_new(ctx_);
         if (!ssl_) {
-            close();
             ::close(sock);
+            close();
             return false;
         }
         fd_ = sock;
         SSL_set_fd(ssl_, fd_);
         SSL_set_tlsext_host_name(ssl_, host);
-        if (SSL_connect(ssl_) != 1) {
-            close();
-            return false;
+
+        const auto hs_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms_);
+        while (true) {
+            if (cancelled()) {
+                close();
+                return false;
+            }
+            int rc = SSL_connect(ssl_);
+            if (rc == 1) break;
+            int err = SSL_get_error(ssl_, rc);
+            if (err == SSL_ERROR_WANT_READ) {
+                if (!wait_io(false, hs_deadline)) {
+                    close();
+                    return false;
+                }
+            } else if (err == SSL_ERROR_WANT_WRITE) {
+                if (!wait_io(true, hs_deadline)) {
+                    close();
+                    return false;
+                }
+            } else {
+                close();
+                return false;
+            }
         }
         return true;
 #else
-        (void)host; (void)port; (void)timeout_ms;
+        (void)host; (void)port; (void)timeout_ms; (void)cancel_fn;
         return false;
 #endif
     }
 
     bool write_all(const void* buf, size_t len) {
+        if (!ssl_) return false;
         const auto* p = static_cast<const uint8_t*>(buf);
         size_t sent = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms_);
         while (sent < len) {
+            if (cancelled()) return false;
             int n = SSL_write(ssl_, p + sent, static_cast<int>(len - sent));
-            if (n <= 0) return false;
-            sent += static_cast<size_t>(n);
+            if (n > 0) {
+                sent += static_cast<size_t>(n);
+                continue;
+            }
+            int err = SSL_get_error(ssl_, n);
+            if (err == SSL_ERROR_WANT_READ) {
+                if (!wait_io(false, deadline)) return false;
+            } else if (err == SSL_ERROR_WANT_WRITE) {
+                if (!wait_io(true, deadline)) return false;
+            } else {
+                return false;
+            }
         }
         return true;
     }
 
     int read_some(void* buf, size_t max_len) {
         if (!ssl_) return -1;
-        return SSL_read(ssl_, buf, static_cast<int>(max_len));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms_);
+        while (true) {
+            if (cancelled()) return -1;
+            int n = SSL_read(ssl_, buf, static_cast<int>(max_len));
+            if (n > 0) return n;
+            int err = SSL_get_error(ssl_, n);
+            if (err == SSL_ERROR_ZERO_RETURN) return 0;
+            if (err == SSL_ERROR_WANT_READ) {
+                if (!wait_io(false, deadline)) return -1;
+            } else if (err == SSL_ERROR_WANT_WRITE) {
+                if (!wait_io(true, deadline)) return -1;
+            } else {
+                return -1;
+            }
+        }
     }
 
     bool read_exact(void* buf, size_t len) {
@@ -485,9 +540,37 @@ public:
     }
 
 private:
+    [[nodiscard]] bool cancelled() const noexcept {
+        return g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch_ ||
+               (cancel_fn_ && cancel_fn_());
+    }
+
+    bool wait_io(bool want_write, std::chrono::steady_clock::time_point deadline) const noexcept {
+#if defined(__linux__) || defined(__APPLE__)
+        if (fd_ < 0) return false;
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (cancelled()) return false;
+            struct pollfd pfd{fd_, static_cast<short>(want_write ? POLLOUT : POLLIN), 0};
+            int pr = ::poll(&pfd, 1, 15);
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            if (pr > 0) return true;
+        }
+        return false;
+#else
+        (void)want_write; (void)deadline;
+        return false;
+#endif
+    }
+
     int fd_ = -1;
     SSL_CTX* ctx_ = nullptr;
     SSL* ssl_ = nullptr;
+    int timeout_ms_ = 6500;
+    uint64_t start_epoch_ = 0;
+    std::function<bool()> cancel_fn_{};
 };
 
 bool ws_send_text(TlsSocket& tls, std::string_view payload) {
@@ -526,8 +609,10 @@ bool synthesize_edge_mp3(
     int rate_pct,
     int pitch_hz,
     int volume_pct,
-    std::vector<uint8_t>& out_mp3) {
+    std::vector<uint8_t>& out_mp3,
+    const std::function<bool()>& cancel_fn = {}) {
     out_mp3.clear();
+    if (cancel_fn && cancel_fn()) return false;
     double now_unix = static_cast<double>(std::time(nullptr)) + g_clock_skew_sec.load();
     std::string gec = generate_sec_ms_gec_v2(now_unix);
     std::string conn_id = random_hex(16, false);
@@ -538,7 +623,7 @@ bool synthesize_edge_mp3(
     std::string ws_key = base64_encode(ws_key_raw, 16);
 
     TlsSocket tls;
-    if (!tls.connect_host(kSpeechHost, "443", 6500)) {
+    if (!tls.connect_host(kSpeechHost, "443", 6500, cancel_fn)) {
         return false;
     }
 
@@ -688,9 +773,13 @@ bool http_loopback_request_port(
     const std::string& path,
     const std::string& body_json,
     std::vector<uint8_t>& out_body,
-    int timeout_ms = 2500) {
+    int timeout_ms = 2500,
+    const std::function<bool()>& cancel_fn = {}) {
     out_body.clear();
 #if defined(__linux__) || defined(__APPLE__)
+    const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
+    if (cancel_fn && cancel_fn()) return false;
+
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
     struct sockaddr_in addr{};
@@ -698,16 +787,37 @@ bool http_loopback_request_port(
     addr.sin_port = htons(port);
     ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
+    const auto now = std::chrono::steady_clock::now();
+    const auto deadline = now + std::chrono::milliseconds(timeout_ms);
+    const auto connect_deadline = std::min(deadline, now + std::chrono::milliseconds(220));
+
     int flags = ::fcntl(fd, F_GETFL, 0);
     ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
     if (rc != 0) {
         if (errno != EINPROGRESS) { ::close(fd); return false; }
-        struct pollfd pfd{fd, POLLOUT, 0};
-        if (::poll(&pfd, 1, 220) <= 0) { ::close(fd); return false; }
-        int so_err = 0;
-        socklen_t slen = sizeof(so_err);
-        if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0 || so_err != 0) {
+        bool connected = false;
+        while (std::chrono::steady_clock::now() < connect_deadline) {
+            if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch ||
+                (cancel_fn && cancel_fn())) {
+                ::close(fd);
+                return false;
+            }
+            struct pollfd pfd{fd, POLLOUT, 0};
+            int pr = ::poll(&pfd, 1, 15);
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (pr == 0) continue;
+            int so_err = 0;
+            socklen_t slen = sizeof(so_err);
+            if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+                connected = true;
+            }
+            break;
+        }
+        if (!connected) {
             ::close(fd);
             return false;
         }
@@ -724,19 +834,21 @@ bool http_loopback_request_port(
     req << "\r\n" << body_json;
     std::string req_s = req.str();
 
-    const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-
     size_t sent = 0;
     while (sent < req_s.size()) {
         if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch ||
+            (cancel_fn && cancel_fn()) ||
             std::chrono::steady_clock::now() >= deadline) {
             ::close(fd);
             return false;
         }
         struct pollfd pfd{fd, POLLOUT, 0};
-        int pr = ::poll(&pfd, 1, 100);
-        if (pr < 0) { ::close(fd); return false; }
+        int pr = ::poll(&pfd, 1, 15);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return false;
+        }
         if (pr == 0) continue;
         ssize_t n = ::send(fd, req_s.data() + sent, req_s.size() - sent, 0);
         if (n > 0) sent += static_cast<size_t>(n);
@@ -746,23 +858,30 @@ bool http_loopback_request_port(
 
     std::vector<uint8_t> raw;
     uint8_t buf[16384];
+    bool aborted = false;
     while (true) {
         if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch ||
+            (cancel_fn && cancel_fn()) ||
             std::chrono::steady_clock::now() >= deadline) {
-            ::close(fd);
-            return false;
+            aborted = true;
+            break;
         }
         struct pollfd pfd{fd, POLLIN, 0};
-        int pr = ::poll(&pfd, 1, 100);
-        if (pr < 0) break;
+        int pr = ::poll(&pfd, 1, 15);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            aborted = true;
+            break;
+        }
         if (pr == 0) continue;
         ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
         if (n > 0) raw.insert(raw.end(), buf, buf + n);
         else if (n == 0) break;
         else if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
-        else break;
+        else { aborted = true; break; }
     }
     ::close(fd);
+    if (aborted) return false;
 
     std::string_view sv(reinterpret_cast<const char*>(raw.data()), raw.size());
     size_t hdr_end = sv.find("\r\n\r\n");
@@ -772,7 +891,7 @@ bool http_loopback_request_port(
     out_body.assign(raw.begin() + static_cast<ptrdiff_t>(hdr_end + 4), raw.end());
     return !out_body.empty();
 #else
-    (void)port; (void)method; (void)path; (void)body_json; (void)timeout_ms;
+    (void)port; (void)method; (void)path; (void)body_json; (void)timeout_ms; (void)cancel_fn;
     return false;
 #endif
 }
@@ -782,16 +901,21 @@ bool http_loopback_request(
     const std::string& path,
     const std::string& body_json,
     std::vector<uint8_t>& out_body,
-    int timeout_ms = 2500) {
-    return http_loopback_request_port(8766, method, path, body_json, out_body, timeout_ms);
+    int timeout_ms = 2500,
+    const std::function<bool()>& cancel_fn = {}) {
+    return http_loopback_request_port(8766, method, path, body_json, out_body, timeout_ms, cancel_fn);
 }
 
-bool synthesize_via_kokoro_8766(std::string_view text, StereoBuffer& out) {
+bool synthesize_via_kokoro_8766(
+    std::string_view text,
+    StereoBuffer& out,
+    const std::function<bool()>& cancel_fn = {}) {
+    if (cancel_fn && cancel_fn()) return false;
     JsonValue::Object payload;
     payload["text"] = JsonValue(text);
     payload["spatial_3d"] = JsonValue(true);
     std::vector<uint8_t> resp;
-    if (!http_loopback_request("POST", "/api/perform", JsonValue(std::move(payload)).dump(-1), resp, 6000)) {
+    if (!http_loopback_request("POST", "/api/perform", JsonValue(std::move(payload)).dump(-1), resp, 6000, cancel_fn)) {
         return false;
     }
     try {
@@ -799,7 +923,7 @@ bool synthesize_via_kokoro_8766(std::string_view text, StereoBuffer& out) {
         std::string audio_url = doc.get("audio_url").as_string("");
         if (audio_url.empty()) return false;
         std::vector<uint8_t> wav_bytes;
-        if (!http_loopback_request("GET", audio_url, "", wav_bytes, 4000)) return false;
+        if (!http_loopback_request("GET", audio_url, "", wav_bytes, 4000, cancel_fn)) return false;
         StereoBuffer decoded;
         if (!decode_wav_bytes(wav_bytes.data(), wav_bytes.size(), decoded)) return false;
         out = resample_stereo_linear(decoded, kStudioSampleRate);
@@ -817,10 +941,15 @@ bool run_process_pipe(
     size_t stdin_len,
     std::vector<uint8_t>& stdout_data,
     int timeout_ms = 25000,
-    bool cancellable = false) {
+    bool cancellable = false,
+    const std::function<bool()>& cancel_fn = {}) {
     stdout_data.clear();
 #if defined(__linux__) || defined(__APPLE__)
     const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
+    if ((cancellable && is_tts_cancelled(start_epoch)) || (cancel_fn && cancel_fn())) {
+        return false;
+    }
+
     int in_pipe[2] = {-1, -1};
     int out_pipe[2] = {-1, -1};
     if (::pipe(in_pipe) != 0) return false;
@@ -885,6 +1014,7 @@ bool run_process_pipe(
     uint8_t rbuf[16384];
     while (in_open || out_open) {
         if ((cancellable && g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch) ||
+            (cancel_fn && cancel_fn()) ||
             std::chrono::steady_clock::now() >= deadline) {
             aborted = true;
             break;
@@ -900,7 +1030,7 @@ bool run_process_pipe(
             out_idx = nfds;
             pfds[nfds++] = {out_pipe[0], POLLIN, 0};
         }
-        int pr = ::poll(pfds, static_cast<nfds_t>(nfds), 100);
+        int pr = ::poll(pfds, static_cast<nfds_t>(nfds), 15);
         if (pr < 0) {
             if (errno == EINTR) continue;
             aborted = true;
@@ -941,7 +1071,7 @@ bool run_process_pipe(
         // Terminate entire child process group quickly so Stop / timeout NEVER hangs GUI!
         ::kill(-pid, SIGTERM);
         bool reaped = false;
-        for (int tries = 0; tries < 15; ++tries) {
+        for (int tries = 0; tries < 4; ++tries) {
             if (::waitpid(pid, &status, WNOHANG) == pid) {
                 reaped = true;
                 break;
@@ -963,7 +1093,7 @@ bool run_process_pipe(
     }
     return !aborted && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #else
-    (void)argv; (void)stdin_data; (void)stdin_len; (void)timeout_ms; (void)cancellable;
+    (void)argv; (void)stdin_data; (void)stdin_len; (void)timeout_ms; (void)cancellable; (void)cancel_fn;
     return false;
 #endif
 }
@@ -1093,10 +1223,14 @@ bool synthesize_via_open_weight_local(
     int rate_pct,
     int pitch_hz,
     int volume_pct,
-    StereoBuffer& out) {
+    StereoBuffer& out,
+    const std::function<bool()>& cancel_fn = {}) {
     out.samples.clear();
     const bool fast_warm = is_fast_warm_local_voice(voice_id);
     const uint64_t start_epoch = g_tts_cancel_epoch.load(std::memory_order_acquire);
+    if (cancel_fn && cancel_fn()) {
+        return false;
+    }
 
     // Fast path 1: Warm loopback local TTS server (127.0.0.1:8779) for Kokoro (~100 ms) and Pocket TTS (~400 ms).
     // Heavy models (qwen3, orpheus, chatterbox) always run in an isolated cancellable process group
@@ -1109,7 +1243,7 @@ bool synthesize_via_open_weight_local(
         payload["pitch"] = JsonValue(static_cast<double>(pitch_hz));
         payload["volume"] = JsonValue(static_cast<double>(volume_pct));
         std::vector<uint8_t> warm_wav;
-        if (http_loopback_request_port(8779, "POST", "/synthesize", JsonValue(std::move(payload)).dump(-1), warm_wav, 25000) &&
+        if (http_loopback_request_port(8779, "POST", "/synthesize", JsonValue(std::move(payload)).dump(-1), warm_wav, 25000, cancel_fn) &&
             warm_wav.size() >= 44) {
             StereoBuffer decoded;
             if (decode_wav_bytes(warm_wav.data(), warm_wav.size(), decoded)) {
@@ -1117,7 +1251,8 @@ bool synthesize_via_open_weight_local(
                 return !out.empty();
             }
         }
-        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch) {
+        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch ||
+            (cancel_fn && cancel_fn())) {
             return false;
         }
     }
@@ -1142,7 +1277,7 @@ bool synthesize_via_open_weight_local(
         "--stdout-wav",
     };
     const int timeout_ms = fast_warm ? 30000 : 45000;
-    if (!run_process_pipe(argv, nullptr, 0, wav_bytes, timeout_ms, true) || wav_bytes.size() < 44) {
+    if (!run_process_pipe(argv, nullptr, 0, wav_bytes, timeout_ms, true, cancel_fn) || wav_bytes.size() < 44) {
         return false;
     }
     StereoBuffer decoded;
@@ -1151,6 +1286,40 @@ bool synthesize_via_open_weight_local(
     }
     out = resample_stereo_linear(decoded, kStudioSampleRate);
     return !out.empty();
+}
+
+StereoBuffer decode_audio_to_stereo_44k_cancellable(
+    const std::vector<uint8_t>& audio_bytes,
+    bool cancellable,
+    const std::function<bool()>& cancel_fn) {
+    StereoBuffer buf;
+    if (audio_bytes.empty() || (cancel_fn && cancel_fn())) return buf;
+
+    if (audio_bytes.size() >= 12 && std::memcmp(audio_bytes.data(), "RIFF", 4) == 0) {
+        if (decode_wav_bytes(audio_bytes.data(), audio_bytes.size(), buf)) {
+            return resample_stereo_linear(buf, kStudioSampleRate);
+        }
+    }
+
+    std::vector<uint8_t> raw_f32;
+    if (run_process_pipe(
+            {"ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+             "-ac", "2", "-ar", "44100", "-f", "f32le", "pipe:1"},
+            audio_bytes.data(),
+            audio_bytes.size(),
+            raw_f32,
+            25000,
+            cancellable,
+            cancel_fn) &&
+        raw_f32.size() >= sizeof(float) * 2) {
+        size_t count = raw_f32.size() / sizeof(float);
+        count &= ~static_cast<size_t>(1);
+        buf.sample_rate = kStudioSampleRate;
+        buf.samples.resize(count);
+        std::memcpy(buf.samples.data(), raw_f32.data(), count * sizeof(float));
+        return buf;
+    }
+    return buf;
 }
 
 }  // namespace
@@ -1163,6 +1332,14 @@ void cancel_active_tts() noexcept {
         ::kill(-pgid, SIGTERM);
     }
 #endif
+}
+
+uint64_t current_tts_cancel_epoch() noexcept {
+    return g_tts_cancel_epoch.load(std::memory_order_acquire);
+}
+
+bool is_tts_cancelled(uint64_t start_epoch) noexcept {
+    return g_tts_cancel_epoch.load(std::memory_order_acquire) != start_epoch;
 }
 
 bool is_open_weight_local_voice(std::string_view voice_id) noexcept {
@@ -1437,31 +1614,7 @@ std::optional<ResolvedVoice> resolve_voice_name(
 }
 
 StereoBuffer decode_audio_to_stereo_44k(const std::vector<uint8_t>& audio_bytes) {
-    StereoBuffer buf;
-    if (audio_bytes.empty()) return buf;
-
-    if (audio_bytes.size() >= 12 && std::memcmp(audio_bytes.data(), "RIFF", 4) == 0) {
-        if (decode_wav_bytes(audio_bytes.data(), audio_bytes.size(), buf)) {
-            return resample_stereo_linear(buf, kStudioSampleRate);
-        }
-    }
-
-    std::vector<uint8_t> raw_f32;
-    if (run_process_pipe(
-            {"ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
-             "-ac", "2", "-ar", "44100", "-f", "f32le", "pipe:1"},
-            audio_bytes.data(),
-            audio_bytes.size(),
-            raw_f32) &&
-        raw_f32.size() >= sizeof(float) * 2) {
-        size_t count = raw_f32.size() / sizeof(float);
-        count &= ~static_cast<size_t>(1);
-        buf.sample_rate = kStudioSampleRate;
-        buf.samples.resize(count);
-        std::memcpy(buf.samples.data(), raw_f32.data(), count * sizeof(float));
-        return buf;
-    }
-    return buf;
+    return decode_audio_to_stereo_44k_cancellable(audio_bytes, false, {});
 }
 
 StereoBuffer synthesize_chunk_stereo(
@@ -1470,31 +1623,52 @@ StereoBuffer synthesize_chunk_stereo(
     int rate_pct,
     int pitch_hz,
     int volume_pct) {
+    const uint64_t start_epoch = current_tts_cancel_epoch();
+    return synthesize_chunk_stereo(
+        text, voice_id, rate_pct, pitch_hz, volume_pct,
+        [start_epoch]() { return is_tts_cancelled(start_epoch); });
+}
+
+StereoBuffer synthesize_chunk_stereo(
+    std::string_view text,
+    std::string_view voice_id,
+    int rate_pct,
+    int pitch_hz,
+    int volume_pct,
+    const std::function<bool()>& should_cancel) {
+    const uint64_t epoch_before = current_tts_cancel_epoch();
+    auto cancelled = [epoch_before, &should_cancel]() -> bool {
+        return is_tts_cancelled(epoch_before) || (should_cancel && should_cancel());
+    };
+    if (cancelled()) {
+        return {};
+    }
+
     if (voice_id == "ZoeNative-3D" || voice_id == "ZoeNative-Mono") {
         return synthesize_zoe_native_speech(
             text,
             static_cast<float>(pitch_hz),
             static_cast<float>(rate_pct),
             static_cast<float>(volume_pct),
-            voice_id == "ZoeNative-3D");
+            voice_id == "ZoeNative-3D",
+            cancelled);
     }
 
     if (is_open_weight_local_voice(voice_id)) {
-        const uint64_t epoch_before = g_tts_cancel_epoch.load(std::memory_order_acquire);
         StereoBuffer local_ow;
-        if (synthesize_via_open_weight_local(text, voice_id, rate_pct, pitch_hz, volume_pct, local_ow)) {
+        if (synthesize_via_open_weight_local(text, voice_id, rate_pct, pitch_hz, volume_pct, local_ow, cancelled)) {
             return local_ow;
         }
         // If user clicked Stop / switched voice, return immediately instead of falling through to network/fallback!
-        if (g_tts_cancel_epoch.load(std::memory_order_acquire) != epoch_before) {
+        if (cancelled()) {
             return {};
         }
         // If heavy CPU model failed/timed out (e.g. low RAM), fall back cleanly to fast local Kokoro Velvet!
         if (voice_id.rfind("kokoro:", 0) != 0) {
-            if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, local_ow)) {
+            if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, local_ow, cancelled)) {
                 return local_ow;
             }
-            if (g_tts_cancel_epoch.load(std::memory_order_acquire) != epoch_before) {
+            if (cancelled()) {
                 return {};
             }
         }
@@ -1502,40 +1676,46 @@ StereoBuffer synthesize_chunk_stereo(
 
     if (voice_id == "KokoroLocal-3D") {
         StereoBuffer kokoro;
-        if (synthesize_via_kokoro_8766(text, kokoro)) {
+        if (synthesize_via_kokoro_8766(text, kokoro, cancelled)) {
             return kokoro;
         }
-        if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, kokoro)) {
+        if (cancelled()) return {};
+        if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, kokoro, cancelled)) {
             return kokoro;
         }
+        if (cancelled()) return {};
     }
 
     const bool is_zoe_fusion = (voice_id == "ZoeNatasha-3D");
     const std::string target_neural = is_zoe_fusion ? "en-AU-NatashaNeural" : std::string(voice_id);
 
     std::vector<uint8_t> mp3;
-    if (synthesize_edge_mp3(text, target_neural, rate_pct, pitch_hz, is_zoe_fusion ? 0 : volume_pct, mp3)) {
-        StereoBuffer decoded = decode_audio_to_stereo_44k(mp3);
+    if (synthesize_edge_mp3(text, target_neural, rate_pct, pitch_hz, is_zoe_fusion ? 0 : volume_pct, mp3, cancelled)) {
+        if (cancelled()) return {};
+        StereoBuffer decoded = decode_audio_to_stereo_44k_cancellable(mp3, true, cancelled);
         if (!decoded.empty()) {
             if (is_zoe_fusion) {
                 std::vector<float> mono(decoded.frames());
                 for (size_t i = 0; i < mono.size(); ++i) {
                     mono[i] = 0.5f * (decoded.samples[2 * i] + decoded.samples[2 * i + 1]);
                 }
-                return fuse_with_zoe_native_3d_dsp(mono, kStudioSampleRate, static_cast<float>(volume_pct));
+                return fuse_with_zoe_native_3d_dsp(mono, kStudioSampleRate, static_cast<float>(volume_pct), cancelled);
             }
             return decoded;
         }
     }
+    if (cancelled()) return {};
 
     // Automatic offline failover tier 1: Local Kokoro :8766 loopback studio or local Kokoro ONNX
     StereoBuffer kokoro_fallback;
-    if (synthesize_via_kokoro_8766(text, kokoro_fallback)) {
+    if (synthesize_via_kokoro_8766(text, kokoro_fallback, cancelled)) {
         return kokoro_fallback;
     }
-    if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, kokoro_fallback)) {
+    if (cancelled()) return {};
+    if (synthesize_via_open_weight_local(text, "kokoro:lume_velvet", rate_pct, pitch_hz, volume_pct, kokoro_fallback, cancelled)) {
         return kokoro_fallback;
     }
+    if (cancelled()) return {};
 
     // Automatic offline failover tier 2: Pure C++20 44.1 kHz Rosenberg-Klatt + Woodworth 3D Binaural
     return synthesize_zoe_native_speech(
@@ -1543,7 +1723,8 @@ StereoBuffer synthesize_chunk_stereo(
         static_cast<float>(pitch_hz),
         static_cast<float>(rate_pct),
         static_cast<float>(volume_pct),
-        true);
+        true,
+        cancelled);
 }
 
 void save_synthesized_audio(

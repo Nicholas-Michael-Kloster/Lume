@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,6 +36,10 @@ struct ResolvedVoice {
 // Immediately interrupt any in-flight local TTS subprocess tree so Stop / voice switching never freezes UI
 void cancel_active_tts() noexcept;
 
+// Current global TTS cancellation epoch and predicate
+[[nodiscard]] uint64_t current_tts_cancel_epoch() noexcept;
+[[nodiscard]] bool is_tts_cancelled(uint64_t start_epoch) noexcept;
+
 // Run lume_local_tts.py command (status, list-voices, download) directly from C++20 CLI
 int run_local_model_hub_command(const std::vector<std::string>& args);
 
@@ -61,6 +66,14 @@ int run_local_model_hub_command(const std::vector<std::string>& args);
     int rate_pct = 0,
     int pitch_hz = 0,
     int volume_pct = 0);
+
+[[nodiscard]] StereoBuffer synthesize_chunk_stereo(
+    std::string_view text,
+    std::string_view voice_id,
+    int rate_pct,
+    int pitch_hz,
+    int volume_pct,
+    const std::function<bool()>& should_cancel);
 
 // Save processed audio (with 5-band C++ biquad EQ + Studio FX baked in) to .wav or .mp3
 void save_synthesized_audio(

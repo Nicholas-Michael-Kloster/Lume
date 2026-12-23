@@ -9,6 +9,7 @@
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -235,14 +236,34 @@ void AudioEngine::fallback_play_buffer_blocking(StereoBuffer buf, uint64_t gen) 
     ::close(pfd[0]);
     if (pid > 0) {
         size_t off = 0;
-        while (off < wav.size() && generation_.load(std::memory_order_acquire) == gen) {
+        while (off < wav.size() && generation_.load(std::memory_order_acquire) == gen &&
+               !shutting_down_.load(std::memory_order_acquire)) {
             ssize_t n = ::write(pfd[1], wav.data() + off, std::min<size_t>(16384, wav.size() - off));
             if (n <= 0) break;
             off += static_cast<size_t>(n);
         }
         ::close(pfd[1]);
         int st = 0;
-        ::waitpid(pid, &st, 0);
+        while (::waitpid(pid, &st, WNOHANG) == 0) {
+            if (generation_.load(std::memory_order_acquire) != gen ||
+                shutting_down_.load(std::memory_order_acquire)) {
+                ::kill(pid, SIGTERM);
+                bool reaped = false;
+                for (int tries = 0; tries < 4; ++tries) {
+                    if (::waitpid(pid, &st, WNOHANG) == pid) {
+                        reaped = true;
+                        break;
+                    }
+                    ::usleep(10000);
+                }
+                if (!reaped) {
+                    ::kill(pid, SIGKILL);
+                    ::waitpid(pid, &st, 0);
+                }
+                break;
+            }
+            ::usleep(15000);
+        }
     } else {
         ::close(pfd[1]);
     }
@@ -275,7 +296,12 @@ void AudioEngine::start_session_locked(uint64_t gen, size_t start_chunk) {
                 if (generation_.load(std::memory_order_acquire) != gen || shutting_down_.load()) {
                     return;
                 }
-                StereoBuffer pcm = synthesize_chunk_stereo(chunks[idx].text, voice_id, rate, pitch, vol);
+                auto should_cancel = [this, gen]() -> bool {
+                    return generation_.load(std::memory_order_acquire) != gen ||
+                           shutting_down_.load(std::memory_order_acquire);
+                };
+                StereoBuffer pcm = synthesize_chunk_stereo(
+                    chunks[idx].text, voice_id, rate, pitch, vol, should_cancel);
                 if (generation_.load(std::memory_order_acquire) != gen || shutting_down_.load()) {
                     return;
                 }

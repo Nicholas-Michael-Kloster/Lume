@@ -169,8 +169,13 @@ PhonemeAcoustic char_to_phoneme(char ch, char next_ch) noexcept {
     }
 }
 
-void apply_schroeder_tail(std::vector<float>& left, std::vector<float>& right, int sr, float wet) {
-    if (wet <= 0.001f || left.empty()) return;
+bool apply_schroeder_tail(
+    std::vector<float>& left,
+    std::vector<float>& right,
+    int sr,
+    float wet,
+    const std::function<bool()>& should_cancel) {
+    if (wet <= 0.001f || left.empty()) return true;
     const size_t n = left.size();
     const std::array<int, 4> delays_l{
         std::max(64, sr * 1313 / 44100),
@@ -180,13 +185,16 @@ void apply_schroeder_tail(std::vector<float>& left, std::vector<float>& right, i
     };
     const std::array<float, 4> gains{0.75f, 0.72f, 0.70f, 0.67f};
 
-    auto run_channel = [&](std::vector<float>& ch, int offset) {
+    auto run_channel = [&](std::vector<float>& ch, int offset) -> bool {
         std::vector<float> acc(n, 0.0f);
         for (size_t c = 0; c < 4; ++c) {
             size_t d = static_cast<size_t>(delays_l[c] + offset);
             std::vector<float> comb(n, 0.0f);
             float g = gains[c];
             for (size_t i = 0; i < n; ++i) {
+                if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+                    return false;
+                }
                 comb[i] = ch[i] + (i >= d ? g * comb[i - d] : 0.0f);
                 acc[i] += 0.25f * comb[i];
             }
@@ -195,6 +203,9 @@ void apply_schroeder_tail(std::vector<float>& left, std::vector<float>& right, i
             size_t d = static_cast<size_t>(std::max(16, sr * ap_base / 44100));
             std::vector<float> y(n, 0.0f);
             for (size_t i = 0; i < n; ++i) {
+                if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+                    return false;
+                }
                 float x_d = (i >= d) ? acc[i - d] : 0.0f;
                 float y_d = (i >= d) ? y[i - d] : 0.0f;
                 y[i] = -ap_g * acc[i] + x_d + ap_g * y_d;
@@ -203,12 +214,17 @@ void apply_schroeder_tail(std::vector<float>& left, std::vector<float>& right, i
         }
         float mix = 0.45f * wet;
         for (size_t i = 0; i < n; ++i) {
+            if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+                return false;
+            }
             ch[i] += acc[i] * mix;
         }
+        return true;
     };
 
-    run_channel(left, 0);
-    run_channel(right, 29);
+    if (!run_channel(left, 0)) return false;
+    if (!run_channel(right, 29)) return false;
+    return true;
 }
 
 }  // namespace
@@ -796,14 +812,30 @@ StereoBuffer spatialize_binaural_3d(
     float elevation_deg,
     float wet,
     bool spatial_3d) {
+    return spatialize_binaural_3d(
+        mono, sample_rate, azimuth_deg, elevation_deg, wet, spatial_3d, {});
+}
+
+StereoBuffer spatialize_binaural_3d(
+    const std::vector<float>& mono,
+    int sample_rate,
+    float azimuth_deg,
+    float elevation_deg,
+    float wet,
+    bool spatial_3d,
+    const std::function<bool()>& should_cancel) {
     StereoBuffer out;
     out.sample_rate = std::max(8000, sample_rate);
     const size_t n = mono.size();
+    if (n == 0 || (should_cancel && should_cancel())) return out;
     out.samples.resize(n * 2);
-    if (n == 0) return out;
 
     if (!spatial_3d) {
         for (size_t i = 0; i < n; ++i) {
+            if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+                out.samples.clear();
+                return out;
+            }
             out.samples[2 * i] = mono[i];
             out.samples[2 * i + 1] = mono[i];
         }
@@ -836,11 +868,20 @@ StereoBuffer spatialize_binaural_3d(
     std::vector<float> near_ch(n);
     std::vector<float> far_ch(n);
     for (size_t i = 0; i < n; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            out.samples.clear();
+            return out;
+        }
         double p = pinna_bq.step(static_cast<double>(mono[i]));
         double lp = shadow_lp.step(p);
         pinna[i] = static_cast<float>(p);
         near_ch[i] = static_cast<float>(p) * near_gain;
         far_ch[i] = static_cast<float>((1.0 - shadow_mix) * p + shadow_mix * lp) * far_gain;
+    }
+
+    if (should_cancel && should_cancel()) {
+        out.samples.clear();
+        return out;
     }
 
     const kernels::ReflectionTap taps[5] = {
@@ -857,14 +898,26 @@ StereoBuffer spatialize_binaural_3d(
         near_ch.data(), far_ch.data(), pinna.data(), n,
         itd_samples, az >= 0.0, wet, taps, left.data(), right.data());
 
-    apply_schroeder_tail(left, right, out.sample_rate, wet);
+    if ((should_cancel && should_cancel()) ||
+        !apply_schroeder_tail(left, right, out.sample_rate, wet, should_cancel)) {
+        out.samples.clear();
+        return out;
+    }
 
     float peak = 1e-6f;
     for (size_t i = 0; i < n; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            out.samples.clear();
+            return out;
+        }
         peak = std::max(peak, std::max(std::fabs(left[i]), std::fabs(right[i])));
     }
     float scale = (peak > 0.90f) ? (0.90f / peak) : 1.0f;
     for (size_t i = 0; i < n; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            out.samples.clear();
+            return out;
+        }
         out.samples[2 * i] = left[i] * scale;
         out.samples[2 * i + 1] = right[i] * scale;
     }
@@ -875,6 +928,17 @@ StereoBuffer fuse_with_zoe_native_3d_dsp(
     const std::vector<float>& mono_44k,
     int sample_rate,
     float volume_pct) {
+    return fuse_with_zoe_native_3d_dsp(mono_44k, sample_rate, volume_pct, {});
+}
+
+StereoBuffer fuse_with_zoe_native_3d_dsp(
+    const std::vector<float>& mono_44k,
+    int sample_rate,
+    float volume_pct,
+    const std::function<bool()>& should_cancel) {
+    if (should_cancel && should_cancel()) {
+        return {};
+    }
     const size_t n = mono_44k.size();
     if (n < 64) {
         StereoBuffer silence;
@@ -888,6 +952,9 @@ StereoBuffer fuse_with_zoe_native_3d_dsp(
     std::vector<float> env(n);
     float max_env = 1e-6f;
     for (size_t i = 0; i < n; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            return {};
+        }
         float e = static_cast<float>(std::max(0.0, env_lp.step(std::fabs(static_cast<double>(mono_44k[i])))));
         env[i] = e;
         if (e > max_env) max_env = e;
@@ -907,6 +974,9 @@ StereoBuffer fuse_with_zoe_native_3d_dsp(
 
     std::vector<float> tract_reson(n);
     for (size_t i = 0; i < n; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            return {};
+        }
         double x = static_cast<double>(mono_44k[i]);
         double warm_harm = std::tanh(1.65 * x) - x;
         double exc = x + 0.35 * warm_harm;
@@ -914,17 +984,25 @@ StereoBuffer fuse_with_zoe_native_3d_dsp(
         tract_reson[i] = static_cast<float>(tr);
     }
 
+    if (should_cancel && should_cancel()) {
+        return {};
+    }
+
     std::vector<float> fused(n);
     accelerate_zoe_shimmer_fuse(
         mono_44k.data(), tract_reson.data(), voiced_gate.data(),
         n, static_cast<float>(sample_rate), fused.data());
+
+    if (should_cancel && should_cancel()) {
+        return {};
+    }
 
     float peak = 1e-6f;
     for (float s : fused) peak = std::max(peak, std::fabs(s));
     float gain = std::clamp(1.0f + volume_pct / 100.0f, 0.25f, 1.75f) * (0.85f / peak);
     for (float& s : fused) s *= gain;
 
-    return spatialize_binaural_3d(fused, sample_rate, 8.0f, 12.0f, 0.14f, true);
+    return spatialize_binaural_3d(fused, sample_rate, 8.0f, 12.0f, 0.14f, true, should_cancel);
 }
 
 StereoBuffer synthesize_zoe_native_speech(
@@ -933,7 +1011,21 @@ StereoBuffer synthesize_zoe_native_speech(
     float rate_offset_pct,
     float volume_offset_pct,
     bool spatial_3d) {
+    return synthesize_zoe_native_speech(
+        text, pitch_offset_hz, rate_offset_pct, volume_offset_pct, spatial_3d, {});
+}
+
+StereoBuffer synthesize_zoe_native_speech(
+    std::string_view text,
+    float pitch_offset_hz,
+    float rate_offset_pct,
+    float volume_offset_pct,
+    bool spatial_3d,
+    const std::function<bool()>& should_cancel) {
     const int sr = kStudioSampleRate;
+    if (should_cancel && should_cancel()) {
+        return {};
+    }
     const double base_f0 = std::clamp(232.0 + static_cast<double>(pitch_offset_hz), 130.0, 380.0);
     const double rate_mul = std::clamp(1.0 + static_cast<double>(rate_offset_pct) / 100.0, 0.55, 1.95);
     const float vol_gain = std::clamp(1.0f + volume_offset_pct / 100.0f, 0.25f, 1.75f);
@@ -987,6 +1079,9 @@ StereoBuffer synthesize_zoe_native_speech(
 
     size_t cursor = static_cast<size_t>(0.02 * sr);
     for (size_t idx = 0; idx < seq.size(); ++idx) {
+        if (should_cancel && should_cancel()) {
+            return {};
+        }
         const auto& ph = seq[idx];
         size_t len = std::max<size_t>(32, static_cast<size_t>(ph.dur_sec * sr));
         if (ph.noise_gain > 0.0 && ph.noise_hz > 100.0) {
@@ -996,6 +1091,9 @@ StereoBuffer synthesize_zoe_native_speech(
         double prosody_f0 = base_f0 * (1.05 - 0.12 * phrase_frac);
 
         for (size_t s = 0; s < len && (cursor + s) < total_samples; ++s) {
+            if ((s & 2047U) == 0 && should_cancel && should_cancel()) {
+                return {};
+            }
             cur_f1 += 0.003 * (ph.f1 - cur_f1);
             cur_f2 += 0.003 * (ph.f2 - cur_f2);
             cur_f3 += 0.003 * (ph.f3 - cur_f3);
@@ -1045,12 +1143,24 @@ StereoBuffer synthesize_zoe_native_speech(
         cursor += len;
     }
 
-    float peak = 1e-6f;
-    for (float s : mono) peak = std::max(peak, std::fabs(s));
-    for (float& s : mono) {
-        s = std::tanh((s / peak) * 1.15f) * 0.78f * vol_gain;
+    if (should_cancel && should_cancel()) {
+        return {};
     }
-    return spatialize_binaural_3d(mono, sr, 8.0f, 12.0f, 0.16f, spatial_3d);
+
+    float peak = 1e-6f;
+    for (size_t i = 0; i < total_samples; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            return {};
+        }
+        peak = std::max(peak, std::fabs(mono[i]));
+    }
+    for (size_t i = 0; i < total_samples; ++i) {
+        if ((i & 4095U) == 0 && should_cancel && should_cancel()) {
+            return {};
+        }
+        mono[i] = std::tanh((mono[i] / peak) * 1.15f) * 0.78f * vol_gain;
+    }
+    return spatialize_binaural_3d(mono, sr, 8.0f, 12.0f, 0.16f, spatial_3d, should_cancel);
 }
 
 StereoBuffer synthesize_zoe_song_theme(std::string_view /*song*/, bool spatial_3d) {

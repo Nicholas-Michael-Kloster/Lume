@@ -4,8 +4,8 @@ build/
 dist/
 *.egg-info/
 .pytest_cache/
-apple/LumeCore/.build/
-android/build/
+platforms/apple/LumeCore/.build/
+platforms/android/build/
 *.deb
 *.apk
 *.keystore

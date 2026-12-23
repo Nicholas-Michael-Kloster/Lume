@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -167,11 +168,26 @@ struct StereoBuffer {
     float wet = 0.16f,
     bool spatial_3d = true);
 
+[[nodiscard]] StereoBuffer spatialize_binaural_3d(
+    const std::vector<float>& mono,
+    int sample_rate,
+    float azimuth_deg,
+    float elevation_deg,
+    float wet,
+    bool spatial_3d,
+    const std::function<bool()>& should_cancel);
+
 // Zoe x Natasha 44.1 kHz 3D Formant Glow & Binaural Fusion (CUDA/AVX2 accelerated)
 [[nodiscard]] StereoBuffer fuse_with_zoe_native_3d_dsp(
     const std::vector<float>& mono_44k,
     int sample_rate = kStudioSampleRate,
     float volume_pct = 0.0f);
+
+[[nodiscard]] StereoBuffer fuse_with_zoe_native_3d_dsp(
+    const std::vector<float>& mono_44k,
+    int sample_rate,
+    float volume_pct,
+    const std::function<bool()>& should_cancel);
 
 // Pure C++20 Offline Zoe Native 44.1 kHz Rosenberg-Klatt + 5-Formant Speech & Singing Engine
 [[nodiscard]] StereoBuffer synthesize_zoe_native_speech(
@@ -180,6 +196,14 @@ struct StereoBuffer {
     float rate_offset_pct = 0.0f,
     float volume_offset_pct = 0.0f,
     bool spatial_3d = true);
+
+[[nodiscard]] StereoBuffer synthesize_zoe_native_speech(
+    std::string_view text,
+    float pitch_offset_hz,
+    float rate_offset_pct,
+    float volume_offset_pct,
+    bool spatial_3d,
+    const std::function<bool()>& should_cancel);
 
 [[nodiscard]] StereoBuffer synthesize_zoe_song_theme(
     std::string_view song = "zoe",
