@@ -181,7 +181,7 @@ ctest --test-dir build --output-on-failure -V
 ./build/lume --gpu-info
 
 # Build all 6 cross-platform release packages + dist/SHA256SUMS.txt
-python3 desktop/build_packages.py
+python3 platforms/desktop/build_packages.py
 ```
 
 To force CPU-only AVX2 compilation on a host with `nvcc` installed, pass `-DLUME_ENABLE_CUDA=OFF` to `cmake`.
@@ -196,14 +196,11 @@ Lume/
 ├── include/lume/           # C++20 public headers (json, profiles, cuda_dsp, dsp, tts, audio_engine, book_loader, header)
 ├── src/                    # C++20 core implementation, CLI (main_cli.cpp), and light Ubuntu X11/Cairo/Pango GUI (main_gui.cpp)
 │   └── cuda/               # Unified __host__/__device__ kernels (lume_kernels.cuh) & nvcc GPU backend (lume_dsp_cuda.cu)
-├── tests/test_lume_cpp.cpp # Native C++20 & CUDA kernel unit suite (JSON, chunker, Sec-MS-GEC, 64-bin spectrum, DSP, EPUB spine)
-├── voice_profiles.json     # 24+ calibrated voice profiles, 7 EQ curves, and 11 studio FX presets
+├── python/                 # Local open-weight voice hub (lume_local_tts.py) and cross-platform Python fallback modules
+├── tests/                  # C++20/CUDA unit suite (test_lume_cpp.cpp) and Python packaging/DSP verification suites
 ├── assets/                 # Light Ubuntu Yaru GEM SVG, multi-size PNGs (16..512), Windows .ico, and screenshots/
-├── desktop/                # Linux XDG, Ubuntu amd64 .deb, Windows .bat/.ps1, macOS Lume.app, build_packages.py
-├── android/                # Native Android APK source (TextToSpeech bridge, zero INTERNET permission)
-├── apple/                  # Xcode iOS/macOS project (AVSpeechSynthesizer) + Swift 6 LumeCore package
-├── web/                    # Zero-CDN offline PWA (OPF-ordered EPUB + WebAudio 5-band BiquadFilterNode EQ)
-└── extension/              # Manifest V3 Chromium read-aloud browser extension
+├── platforms/              # Platform targets: desktop/ (deb, Linux, Windows, macOS), android/, apple/ (Xcode + Swift 6), web/, extension/
+└── voice_profiles.json     # Calibrated voice profiles, 7 EQ curves, and 11 studio FX presets
 ```
 
 ---
@@ -216,10 +213,10 @@ ctest --test-dir build --output-on-failure -V
 ./build/lume-gui --self-test
 
 # 2. End-to-end packaging, DSP filtergraph, icon, and zero-em-dash hygiene suite
-python3 -m unittest discover -s . -p "test_*.py" -v
+python3 -m unittest discover -s tests -p "test_*.py" -v
 
 # 3. Swift 6 iOS / macOS LumeCore unit suite
-(cd apple/LumeCore && swift test)
+(cd platforms/apple/LumeCore && swift test)
 ```
 
 ---

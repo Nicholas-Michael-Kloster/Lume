@@ -29,13 +29,13 @@ jobs:
       - name: Install Python test dependencies & run end-to-end packaging tests
         run: |
           python3 -m pip install --upgrade pip --break-system-packages || true
-          pip3 install -r requirements.txt --break-system-packages || pip3 install -r requirements.txt
-          python3 -m unittest discover -s . -p "test_*.py" -v
+          pip3 install -r python/requirements.txt --break-system-packages || pip3 install -r python/requirements.txt
+          python3 -m unittest discover -s tests -p "test_*.py" -v
 
   apple-swift-core:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run Swift 6 LumeCore tests
-        working-directory: apple/LumeCore
+        working-directory: platforms/apple/LumeCore
         run: swift test

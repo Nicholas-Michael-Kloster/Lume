@@ -989,12 +989,16 @@ std::filesystem::path find_local_tts_script() {
         auto dir = exe.parent_path();
         candidates.push_back(dir / "lume_local_tts.py");
         candidates.push_back(dir.parent_path() / "lume_local_tts.py");
+        candidates.push_back(dir.parent_path() / "python" / "lume_local_tts.py");
         candidates.push_back(dir.parent_path() / "share" / "lume" / "lume_local_tts.py");
     }
 #endif
     candidates.push_back(std::filesystem::current_path() / "lume_local_tts.py");
+    candidates.push_back(std::filesystem::current_path() / "python" / "lume_local_tts.py");
     candidates.push_back("/usr/share/lume/lume_local_tts.py");
-    candidates.push_back("/home/cowboy/research/Lume/lume_local_tts.py");
+#ifdef LUME_DEFAULT_DATA_DIR
+    candidates.push_back(std::filesystem::path(LUME_DEFAULT_DATA_DIR) / "python" / "lume_local_tts.py");
+#endif
     for (const auto& cand : candidates) {
         std::error_code ec;
         if (std::filesystem::is_regular_file(cand, ec)) return cand;

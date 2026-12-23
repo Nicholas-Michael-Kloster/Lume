@@ -33,3 +33,6 @@ lume-gui = "lume_gui:main"
 
 [tool.setuptools]
 py-modules = ["lume", "lume_gui", "audio_fx", "lume_header", "tts", "lume_local_tts"]
+
+[tool.setuptools.package-dir]
+"" = "python"
