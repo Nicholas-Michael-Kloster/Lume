@@ -280,9 +280,15 @@ async def main() -> None:
         _print_effects(store)
         return
 
-    if args.header and not args.text and sys.stdin.isatty():
-        _maybe_header(force=True)
-        return
+    if args.header and not args.text:
+        if sys.stdin.isatty():
+            _maybe_header(force=True)
+            return
+        piped_preview = sys.stdin.read().strip()
+        if not piped_preview:
+            _maybe_header(force=True)
+            return
+        args.text = [piped_preview]
 
     voice_id, custom_profile = await resolve_voice(args.voice, store)
 
