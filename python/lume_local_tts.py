@@ -1141,7 +1141,9 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
         raise RuntimeError("llama-completion / llama-cli binary not found for Orpheus GGUF.")
 
     word_count = max(1, len(text.split()))
-    n_pred = min(360, max(96, word_count * 22))
+    # Orpheus SNAC 24kHz emits 7 tokens/frame @ ~12Hz (~84 tok/s, ~42-56 tok/word);
+    # stop cleanly at <custom_token_2> (end-of-speech) so full sentences never truncate.
+    n_pred = min(840, max(224, word_count * 56))
     prompt = f"<|audio|>{voice_name}: {text}<|eot_id|><custom_token_4>"
     ctx_size = min(2048, max(1024, len(prompt) + n_pred + 128))
     proc = subprocess.run(
@@ -1152,6 +1154,7 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
             "-n", str(n_pred),
             "-c", str(ctx_size),
             "-no-cnv",
+            "-r", "<custom_token_2>",
             "-t", str(default_cpu_threads()),
             "--temp", "0.6",
             "--top-p", "0.9",
@@ -1163,13 +1166,16 @@ def _synthesize_orpheus_direct(text: str, voice_name: str, volume_pct: float) ->
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        timeout=max(60, int(n_pred * 0.4) + 30),
+        timeout=max(75, int(n_pred * 0.45) + 30),
     )
     if proc.returncode != 0:
         err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
         detail = " | ".join(err_tail) if err_tail else "unknown error"
         raise RuntimeError(f"Orpheus llama-completion exited with code {proc.returncode}: {detail}")
     raw_out = proc.stdout or ""
+    eos_pos = raw_out.find("<custom_token_2>")
+    if eos_pos >= 0:
+        raw_out = raw_out[:eos_pos]
     tok_ids = [int(m) for m in re.findall(r"<custom_token_(\d+)>", raw_out)]
     # Orpheus audio codes start at custom_token_10 (offset 10) in 7-token SNAC frames
     codes = [t - 10 for t in tok_ids if t >= 10]
