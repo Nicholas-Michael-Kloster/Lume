@@ -361,6 +361,7 @@ class _OpenWeightLocalCommunicate:
             rate=self.rate,
             pitch=self.pitch,
             volume=self.volume,
+            reuse_cache=True,
         )
 
     async def stream(self):
@@ -409,6 +410,7 @@ async def synthesize_chunk_bytes(
             rate=rate,
             pitch=pitch,
             volume=volume,
+            reuse_cache=True,
         )
     if voice == "KokoroLocal-3D":
         kokoro = await asyncio.to_thread(_synthesize_via_kokoro_8766, text)
@@ -416,7 +418,13 @@ async def synthesize_chunk_bytes(
             return kokoro
         try:
             return await asyncio.to_thread(
-                _local_tts.synthesize_open_weight_wav, text, "kokoro:lume_velvet", rate=rate, pitch=pitch, volume=volume
+                _local_tts.synthesize_open_weight_wav,
+                text,
+                "kokoro:lume_velvet",
+                rate=rate,
+                pitch=pitch,
+                volume=volume,
+                reuse_cache=True,
             )
         except Exception:
             pass
@@ -435,7 +443,13 @@ async def synthesize_chunk_bytes(
         return kokoro_fb
     try:
         return await asyncio.to_thread(
-            _local_tts.synthesize_open_weight_wav, text, "kokoro:lume_velvet", rate=rate, pitch=pitch, volume=volume
+            _local_tts.synthesize_open_weight_wav,
+            text,
+            "kokoro:lume_velvet",
+            rate=rate,
+            pitch=pitch,
+            volume=volume,
+            reuse_cache=True,
         )
     except Exception:
         pass

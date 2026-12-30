@@ -489,11 +489,22 @@ void RealtimeStudioDsp::process_interleaved_stereo(float* interleaved_lr, size_t
 
     const double atk_c = std::exp(-1.0 / (0.014 * sr_));
     const double rel_c = std::exp(-1.0 / (0.135 * sr_));
+    const double thresh_lin = (ratio > 1.05) ? std::pow(10.0, thresh_db / 20.0) : 1e9;
+    const double inv_ratio_comp = (ratio > 1.05) ? (1.0 - 1.0 / ratio) : 0.0;
     const size_t echo_len = echo_buf_l_.size();
     const size_t echo_d1 = (echo_ms_1 > 0)
         ? std::min(echo_len - 1, static_cast<size_t>(sr_ * echo_ms_1 / 1000))
         : 0;
     const size_t mod_len = mod_buf_l_.size();
+    const bool use_mod = (active_effect_ == EffectId::StageChorus || active_effect_ == EffectId::CyberHolo);
+    const double mod_speed_hz = (active_effect_ == EffectId::CyberHolo) ? 0.70 : 0.45;
+    const double mod_base_samples = ((active_effect_ == EffectId::CyberHolo) ? 2.5 : 4.0) * 0.001 * static_cast<double>(sr_);
+    const double mod_depth_samples = ((active_effect_ == EffectId::CyberHolo) ? 1.4 : 1.6) * 0.001 * static_cast<double>(sr_);
+    const double mod_step_rad = 2.0 * kPi * mod_speed_hz / static_cast<double>(sr_);
+    const double mod_step_cos = use_mod ? std::cos(mod_step_rad) : 1.0;
+    const double mod_step_sin = use_mod ? std::sin(mod_step_rad) : 0.0;
+    double mod_cos = use_mod ? std::cos(2.0 * kPi * lfo_phase_) : 1.0;
+    double mod_sin = use_mod ? std::sin(2.0 * kPi * lfo_phase_) : 0.0;
 
     float prev_l = 0.0f, prev_r = 0.0f;
     size_t sw = spec_write_.load(std::memory_order_relaxed);
@@ -535,18 +546,17 @@ void RealtimeStudioDsp::process_interleaved_stereo(float* interleaved_lr, size_t
                 r = 0.85f * std::tanh(1.25f * r);
             }
 
-            // 4. LFO Modulation (CyberHolo phaser / StageChorus stereo flanger)
-            if (active_effect_ == EffectId::StageChorus || active_effect_ == EffectId::CyberHolo) {
+            // 4. LFO Modulation (CyberHolo phaser / StageChorus stereo flanger) via quadrature phasor
+            if (use_mod) {
                 mod_buf_l_[mod_write_] = l;
                 mod_buf_r_[mod_write_] = r;
-                double speed_hz = (active_effect_ == EffectId::CyberHolo) ? 0.70 : 0.45;
-                lfo_phase_ += speed_hz / static_cast<double>(sr_);
-                if (lfo_phase_ >= 1.0) lfo_phase_ -= 1.0;
+                double next_cos = mod_cos * mod_step_cos - mod_sin * mod_step_sin;
+                double next_sin = mod_sin * mod_step_cos + mod_cos * mod_step_sin;
+                mod_cos = next_cos;
+                mod_sin = next_sin;
 
-                double base_ms = (active_effect_ == EffectId::CyberHolo) ? 2.5 : 4.0;
-                double depth_ms = (active_effect_ == EffectId::CyberHolo) ? 1.4 : 1.6;
-                double d_l = (base_ms + depth_ms * std::sin(2.0 * kPi * lfo_phase_)) * 0.001 * sr_;
-                double d_r = (base_ms + depth_ms * std::cos(2.0 * kPi * lfo_phase_)) * 0.001 * sr_;
+                double d_l = mod_base_samples + mod_depth_samples * mod_sin;
+                double d_r = mod_base_samples + mod_depth_samples * mod_cos;
 
                 auto read_frac = [&](const std::vector<float>& buf, double delay_s) -> float {
                     double pos = static_cast<double>(mod_write_) - delay_s;
@@ -608,7 +618,7 @@ void RealtimeStudioDsp::process_interleaved_stereo(float* interleaved_lr, size_t
                 r = 0.82f * r + 0.26f * rev_r;
             }
 
-            // 6. Log-Domain Feed-Forward Soft-Knee Compressor
+            // 6. Log-Domain Feed-Forward Soft-Knee Compressor (skip log10/pow below threshold)
             if (ratio > 1.05) {
                 double peak_in = std::max(std::fabs(static_cast<double>(l)), std::fabs(static_cast<double>(r)));
                 if (peak_in > comp_env_) {
@@ -616,12 +626,12 @@ void RealtimeStudioDsp::process_interleaved_stereo(float* interleaved_lr, size_t
                 } else {
                     comp_env_ = rel_c * comp_env_ + (1.0 - rel_c) * peak_in;
                 }
-                double env_db = 20.0 * std::log10(comp_env_ + 1e-7);
-                double gr_db = 0.0;
-                if (env_db > thresh_db) {
-                    gr_db = (thresh_db - env_db) * (1.0 - 1.0 / ratio);
+                double lin_gain = makeup;
+                if (comp_env_ > thresh_lin) {
+                    double env_db = 20.0 * std::log10(comp_env_ + 1e-7);
+                    double gr_db = (thresh_db - env_db) * inv_ratio_comp;
+                    lin_gain = std::pow(10.0, gr_db / 20.0) * makeup;
                 }
-                double lin_gain = std::pow(10.0, gr_db / 20.0) * makeup;
                 l = static_cast<float>(l * lin_gain);
                 r = static_cast<float>(r * lin_gain);
             }
@@ -648,6 +658,10 @@ void RealtimeStudioDsp::process_interleaved_stereo(float* interleaved_lr, size_t
 
         spec_ring_[sw] = 0.5f * (l + r);
         sw = (sw + 1) % kernels::kSpectrumWindow;
+    }
+
+    if (is_on && use_mod) {
+        lfo_phase_ = std::fmod(lfo_phase_ + static_cast<double>(num_frames) * mod_speed_hz / static_cast<double>(sr_), 1.0);
     }
 
     spec_write_.store(sw, std::memory_order_release);

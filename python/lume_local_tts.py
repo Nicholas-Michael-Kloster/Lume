@@ -198,8 +198,15 @@ def get_lume_venv_dir() -> Path:
     return Path.home() / ".local" / "share" / "lume" / "venv"
 
 
+_PYTHON_WITH_MODULE_CACHE: dict[str, str | None] = {}
+
+
 def find_python_with_module(module_name: str) -> str | None:
-    """Return a Python executable path that can import module_name."""
+    """Return a Python executable path that can import module_name (cached)."""
+    if module_name in _PYTHON_WITH_MODULE_CACHE:
+        cached = _PYTHON_WITH_MODULE_CACHE[module_name]
+        if cached is None or Path(cached).is_file():
+            return cached
     candidates = [
         str(get_lume_venv_dir() / "bin" / "python"),
         "/home/cowboy/zoe-voice/.venv/bin/python",
@@ -220,9 +227,11 @@ def find_python_with_module(module_name: str) -> str | None:
                 timeout=10,
             )
             if rc.returncode == 0:
+                _PYTHON_WITH_MODULE_CACHE[module_name] = py
                 return py
         except Exception:
             continue
+    _PYTHON_WITH_MODULE_CACHE[module_name] = None
     return None
 
 
@@ -1316,16 +1325,19 @@ def _synthesize_chatterbox_inprocess(text: str, cb_dir: Path, ref_wav: Path, vol
     dec_sess = ort.InferenceSession(str(cb_dir / "onnx" / "conditional_decoder_q4f16.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
 
     input_ids = np.asarray([tok.encode(text).ids], dtype=np.int64)
-    generate_tokens = np.array([[start_speech_token]], dtype=np.int64)
     penalty = 1.2
     past_key_values: dict[str, Any] = {}
-    attention_mask = None
+    attention_mask_buf = None
+    cur_mask_len = 0
     position_ids = None
     prompt_token = None
     speaker_embeddings = None
     speaker_features = None
 
     max_steps = min(220, max(60, len(text.split()) * 16))
+    gen_buf = np.empty((1, max_steps + 1), dtype=np.int64)
+    gen_buf[0, 0] = start_speech_token
+    gen_len = 1
     for step in range(max_steps):
         inputs_embeds = emb_sess.run(None, {"input_ids": input_ids})[0]
         if step == 0:
@@ -1342,14 +1354,15 @@ def _synthesize_chatterbox_inprocess(text: str, cb_dir: Path, ref_wav: Path, vol
                 for inp in lm_sess.get_inputs()
                 if "past_key_values" in inp.name
             }
-            attention_mask = np.ones((batch_size, seq_len), dtype=np.int64)
+            attention_mask_buf = np.ones((batch_size, seq_len + max_steps + 1), dtype=np.int64)
+            cur_mask_len = seq_len
             position_ids = np.arange(seq_len, dtype=np.int64).reshape(1, -1).repeat(batch_size, axis=0)
 
         outs = lm_sess.run(
             None,
             dict(
                 inputs_embeds=inputs_embeds,
-                attention_mask=attention_mask,
+                attention_mask=attention_mask_buf[:, :cur_mask_len],
                 position_ids=position_ids,
                 **past_key_values,
             ),
@@ -1357,20 +1370,24 @@ def _synthesize_chatterbox_inprocess(text: str, cb_dir: Path, ref_wav: Path, vol
         logits = outs[0][:, -1, :]
         present_key_values = outs[1:]
 
-        score = np.take_along_axis(logits, generate_tokens, axis=1)
+        gen_view = gen_buf[:, :gen_len]
+        score = np.take_along_axis(logits, gen_view, axis=1)
         score = np.where(score < 0, score * penalty, score / penalty)
         logits_proc = logits.copy()
-        np.put_along_axis(logits_proc, generate_tokens, score, axis=1)
+        np.put_along_axis(logits_proc, gen_view, score, axis=1)
 
         input_ids = np.argmax(logits_proc, axis=-1, keepdims=True).astype(np.int64)
-        generate_tokens = np.concatenate((generate_tokens, input_ids), axis=-1)
+        gen_buf[:, gen_len] = input_ids[:, 0]
+        gen_len += 1
         if (input_ids.flatten() == stop_speech_token).all():
             break
 
-        attention_mask = np.concatenate([attention_mask, np.ones((1, 1), dtype=np.int64)], axis=1)
+        cur_mask_len += 1
         position_ids = position_ids[:, -1:] + 1
         for j, key in enumerate(past_key_values):
             past_key_values[key] = present_key_values[j]
+
+    generate_tokens = gen_buf[:, :gen_len]
 
     speech_tokens = generate_tokens[:, 1:-1] if generate_tokens.shape[1] > 2 else generate_tokens[:, 1:]
     silence_tokens = np.full((speech_tokens.shape[0], 3), silence_token, dtype=np.int64)
